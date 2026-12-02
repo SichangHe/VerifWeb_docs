@@ -1,74 +1,63 @@
-# Question 0 evidence: whose memory hurts, in which apps, and how
+# Question 0 evidence: memory pressure from many tabs
 (authored by agents unless marked 🧑)
 
 🧑 Human, Dec 1 (verbatim): "It doesn't quite matter where the thing should run. In terms of choosing a direction. what it should, where it should run, should depend on what the problem is."
+🧑 Human, Dec 1 (verbatim): "I don't get this problem. I think the Figma case is extreme. Usually, people don't run out of. Memory with a single tab, but with several, and that's notably a Chrome issue."
 
 Labels: fact = a cited source says it; inference / opinion = mine; "?" = not found.
 Retrieved 2026-12-01 by subagents through a fetch tool that may trim quotes; re-check wording at the URL before citing in a paper. "(snippet)" = seen only in a search-engine summary, not fetched.
-Related: memory prices in [prices.md](prices.md); our measurements in [measure.md](measure.md) and [measure_data.md](measure_data.md).
 
 ## Takeaways
 
-1. The clearest documented pain is data-heavy apps hitting a hard per-tab memory cap. Figma locks files at 2 GB per tab (fact). Our own measurement found IronCalc data at 46× its compact size (fact, measure_data.md).
-   - inference: this pain is the same on every device, so it does not depend on owning a cheap phone
-2. On end-user devices, the pain is that browsers silently discard tabs and reload them (fact). How often this happens is not published: Google says it has internal metrics but gives no numbers.
-3. Low-RAM devices were common, but the newest data we have is from about 2019. Back then 1 GB was the most common RAM in India, at 29%. ? We found no current installed-base share.
-   - the DRAM shortage is pushing budget phones back to less RAM (prices.md)
-4. On servers, memory is a top cost and limits how many tenants fit on a machine (fact: Cloudflare, Meta, Azure). Cloudflare Workers caps each isolate at 128 MB, and AWS Lambda bills by memory × time.
-   - ? we found no source linking web-app memory to server cost; this server evidence is about memory in general
-5. Opinion: the best-supported problem statement is "data-heavy browser apps hit memory caps and get killed", with server density as a second use. Weakest link: no frequency numbers for tab kills.
+1. Browsers hit memory pressure from many tabs at very large scale (fact). Edge put tabs to sleep 1.38 billion times in one month (September 2022) because device memory was near its limit. That is one browser, on Windows only.
+2. Chrome's answer is to discard background tabs and reload them on return (fact). Google claims Memory Saver uses "up to 40% and 10GB less memory". ? Google publishes no discard counts, although Chromium records them in its internal metrics.
+3. Most people keep few tabs, but a heavy tail keeps many (fact, small 2010 study). The median was 1–6 tabs for 20 of 21 users, and the maximum was 42 tabs at once.
+   - ? no recent, large, verified distribution of tab counts, and none specific to work
+   - a CHI 2021 survey reportedly found 25% had a crash from too many tabs (snippet; full text not fetched)
+4. ? no credible independent measurement of per-tab memory. Edge reports about 1.7 GB average browser memory across about 40,000 devices.
+5. Opinion: the problem worth targeting is the sum of many moderate tabs exceeding device RAM. The pain is discards, reloads that lose state, and slowdowns, not one tab hitting a cap. Shrinking each app's memory raises how many tabs fit before discards begin.
+   - weakest link: no published frequency numbers for Chrome itself
 
-## 1. Apps hitting memory caps (data-heavy)
+## 1. How often browsers discard or sleep tabs under memory pressure
 
-- Figma Help Center, "Reduce memory usage in files", https://help.figma.com/hc/en-us/articles/360040528173-Reduce-memory-usage-in-files (undated):
-  - "Figma uses WASM memory to render layers and objects on the canvas and deliver a collaborative multiplayer experience."
-  - "there's an active memory limit of 2GB per browser tab"
-  - "these limitations apply even when you're using Figma's desktop applications."
-  - "If your file reaches `100%` of your memory limit, Figma will lock the file and inform you that there's no available memory."
-- Andrew Chan (Figma engineer), "Notes From Figma II", https://andrewkchan.dev/posts/figma2.html ("As of July 2024"); fragments as returned by the fetch tool:
-  - "WebAssembly still only supports 32-bit addressing, meaning 4GB is the most memory you'll ever be able to work with"
-  - "This meant we would actually run into out-of-memory issues on desktop"
-  - "UX issues like the app being killed when backgrounded on mobile when the workload wasn't actually all that high."
-- Figma PM Jacob Miller, quoted in RedMonk "Wasm's Identity Crisis", 2025-10-17, https://redmonk.com/kholterhoff/2025/10/17/wasms-identity-crisis/ (snippet): "We see a bunch of restrictions due to the 32 bit cap today here at Figma."
-- Google Workspace Updates, 2022-03, https://workspaceupdates.googleblog.com/2022/03/ten-million-cells-google-sheets.html: "We've increased the cell limit in Google Sheets from up to five million cells to up to ten million cells."
-  - the page does not say the limit is due to memory
-- ? we found no official memory statements for Excel for the web, Notion, Slack, or VS Code for the web
-
-## 2. End-user devices: tab discards and kills
-
+- Microsoft Edge blog, 2022-12-06, https://blogs.windows.com/msedgedev/2022/12/06/sleeping-tabs-edge-105-sleep-before-discarding/:
+  - "Starting in Microsoft Edge 105, we automatically sleep high resource tabs when your device's memory is near its limit."
+  - "In September 2022, we slept 1.38 billion tabs to relieve memory pressure on Windows devices as a part of this update."
+  - "Sleeping a tab saves 83% of its memory on average" (sentence trimmed by the fetch tool)
+- Microsoft Edge blog, 2020-12-09, https://blogs.windows.com/msedgedev/2020/12/09/sleeping-tabs-beta-performance/: "Using sleeping tabs on Microsoft Edge typically reduces memory usage by 32% on average." Its chart compares 1675.29 MB average browser memory with normal background tabs against 1146.12 MB with sleeping tabs, "aggregated across ~40,000 devices".
+- Google Chrome blog, Mark Chang, 2022-12-08, https://blog.google/products/chrome/new-chrome-features-to-save-battery-and-make-browsing-smoother/:
+  - "we're introducing two new performance settings so Chrome uses up to 40% and 10GB less memory to keep your tabs running smoothly"
+  - "Have a bunch of tabs open in Chrome that you plan to come back to later? Memory Saver mode frees up memory from tabs you aren't currently using so the active websites you're browsing have the smoothest possible experience."
+  - "Any inactive tabs will be reloaded when you need them."
+- Google Chrome Help, https://support.google.com/chrome/answer/12929150: "To save your computer's memory and help active tabs run smoothly, Chrome deactivates tabs that you aren't currently using. When you access an inactive tab, it automatically reloads."
 - Chromium, "Tab Discarding and Reloading" (Chrome OS, undated), https://www.chromium.org/chromium-os/chromiumos-design-docs/tab-discarding-and-reloading/:
   - "Why are my tabs reloading? Your device is out of memory. Like your Android phone or tablet, Chrome is silently closing background tabs in order to make memory available. When you click on one of those tabs it reloads."
   - "How often are users affected by this? The majority of Chrome OS users have only one or two tabs open. Even users with more tabs open rarely run out of memory. ... We have internal UMA metrics on all these conditions."
-- Chromium, "Chrome OS Out of Memory Design", https://www.chromium.org/chromium-os/chromiumos-design-docs/out-of-memory-handling/: "If that renderer is running the frontmost tab, the user sees a "He's dead, Jim" page informing the user that the tab was killed. If it is running background tabs, those tabs are reloaded when the user switches to them."
-- Google Chrome Help, https://support.google.com/chrome/answer/12929150: "To save your computer's memory and help active tabs run smoothly, Chrome deactivates tabs that you aren't currently using. When you access an inactive tab, it automatically reloads."
-- Google blog, October 2024, https://blog.google/products-and-platforms/products/chrome/google-chrome-performance-controls-october-2024/: "Memory Saver, which speeds up your browser by freeing up memory from inactive tabs, now offers Moderate, Balanced and Maximum modes."
-- Chromium issue 477628 title (snippet): "foreground renderer process is killed by low memory killer"
-- iOS Safari: third-party reports only (snippet) that iOS kills the page's process and Safari shows "A problem repeatedly occurred"; ? no Apple primary source
-- ? no public numbers on how often tabs are discarded, reloaded, or crash out of memory
-- Facebook iOS app (native, not web), Engineering at Meta, 2015-08-24, https://engineering.fb.com/2015/08/24/ios/reducing-fooms-in-the-facebook-ios-app/: "we saw a significant decrease in (F)OOMs and in the number of user reports of the app crashing." The post uses "OOM" for out-of-memory and "FOOM" for an OOM while the app is in the foreground.
-  - inference: users notice and report memory kills as crashes
+- Chromium, "Chrome OS Out of Memory Design", https://www.chromium.org/chromium-os/chromiumos-design-docs/out-of-memory-handling/: "If it is running background tabs, those tabs are reloaded when the user switches to them."
+- Chromium source `tab_manager.cc` (snippet): records the internal metric `Tabs.Discard.DiscardInLastMinute`; values not published
 
-## 3. How common low-RAM devices are
+## 2. How many tabs people keep open
 
-- DeviceAtlas, "Most common smartphone RAM by country" (about 2019), https://deviceatlas.com/blog/most-common-smartphone-ram-by-country; top RAM sizes and shares, verbatim from the page:
-  - India: "1GB 29.20% 2. 2GB 22.94% 3. 3GB 15.17% 4. 4GB 9.79% 5. 0.5GB 8.56%"
-  - Germany: "2GB 23.30% 2. 1GB 22.90% 3. 3GB 16.38% 4. 4GB 13.91% 5. 0.5GB 4.73%"
-- Android Go (snippet): over 250 million monthly active devices (TechCrunch, 2022); Google requires it on new devices with ≤2 GB RAM
-- ? no current installed-base distribution found (Chrome UX Report device-memory data via BigQuery is a possible source, not queried)
+- Dubroy and Balakrishnan, CHI 2010, 21 Firefox users logged 13–21 days each, https://dubroy.com/research/chi2010-a-study-of-tabbed-browsing.pdf:
+  - "The most common number of tabs to have open is one, with a steady descent down to 9. There is a second peak at 16 tabs, but this was almost entirely due to just two of the participants, P14 and P20."
+  - "Participant 14 had by far the highest median number of tabs open with 17, while no other participant had a median higher than 6. Participant 20 had the highest number of tabs open at once, with 42."
+  - "17 participants reported that they often use tabs as a reminder to do something."
+- Chang, Kittur et al., "When the Tab Comes Due", CHI 2021, DOI 10.1145/3411764.3445585 (snippet; full text not fetched): 25% of a preliminary survey of 64 people said their browser or computer had crashed from too many tabs. 37.3% of 633 tabs studied were "reminder tabs".
+- Firefox Test Pilot, 2010, about 27,000 users (snippet): "About one-half of users kept an average of more than 2.38 tabs open, and one-quarter kept an average of at least 3.59 tabs open"
+- ? no Chrome, Edge, or Mozilla percentiles published; no study of work tabs specifically. Two 2026 figures (medians of 11.5 and 17) appeared in searches but were not verified.
 
-## 4. Servers
+## 3. Memory per tab
 
-- Cloudflare blog, "Cloud Computing without Containers", 2018-11-09, https://blog.cloudflare.com/cloud-computing-without-containers/:
-  - "Memory is often the highest cost of running a customer's code (even higher than the CPU)"
-  - "A basic Node Lambda running no real code consumes 35 MB of memory." / "When you can share the runtime between all of the Isolates as we do, that drops to around 3 MB."
-- Cloudflare Workers limits, https://developers.cloudflare.com/workers/platform/limits/: "Each isolate can consume up to 128 MB of memory, including the JavaScript heap and WebAssembly allocations."
-- AWS Lambda pricing, https://aws.amazon.com/lambda/pricing/: "Duration cost depends on the amount of memory you allocate to your function." Worked example: "$0.0000166667 per GB-s"
-- Weiner and Schatzberg, Engineering at Meta, 2022-06-20, https://engineering.fb.com/2022/06/20/data-infrastructure/transparent-memory-offloading-more-memory-at-a-fraction-of-the-cost-and-power/: "We expect the cost of DRAM to grow, reaching 33 percent of our infrastructure spend."
-- Li, Berger et al., "Pond", ASPLOS 2023, https://arxiv.org/abs/2203.00241: "Pond reduces DRAM costs by 7% with performance within 1-5% of same-NUMA-node VM allocations." (snippet: "DRAM can be 50% of server cost" in Azure; not checked in the PDF)
-- The Register, Dan Robinson, 2026-08-26, https://assets.theregister.com/2026/08/26/202613/: TrendForce estimates DRAM and NAND take "47 percent of the total spend on hardware this year, jumping to 68 percent of it in 2027"; "that cost is unlikely to stay with the cloud providers and will be passed down."
+- ? no credible independent measurement found; only blogs selling tab-suspension extensions (snippet)
+- inference: our own measurements fill part of this gap: 20–25 MB renderer memory for an empty TodoMVC, 109–138 MB for Excalidraw or MapLibre with no data loaded (measure.md, measure_data.md)
+
+## 4. Context: device RAM and price
+
+- DeviceAtlas (about 2019), https://deviceatlas.com/blog/most-common-smartphone-ram-by-country: India "1GB 29.20% 2. 2GB 22.94%"; ? no current installed-base share
+- DRAM prices and shrinking RAM in budget devices: [prices.md](prices.md)
 
 ## Gaps
 
-- how often tab kills and reloads happen (Chrome keeps these metrics but does not publish them)
-- current share of low-RAM devices in use
-- whether trimming web-app memory improves user retention: we found no case study
+- Chrome's own discard and memory-pressure frequency (kept internally, not published)
+- recent, large tab-count distribution, especially for work
+- whether discards actually lose users' state or time: no measured study found
