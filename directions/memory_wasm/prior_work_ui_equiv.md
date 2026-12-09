@@ -10,7 +10,7 @@ Method and caveats:
 - Google Scholar: CAPTCHA on first query and on a retry; not bypassed, so no Scholar snippets
 - Semantic Scholar API: 429 on every request
 - sources used: web search, arXiv abstracts, publisher/author pages
-- quote tags: [arXiv] = verbatim abstract; [WS] = text from web-search output, may be paraphrased, recheck before citing
+- quote tags: [arXiv] = verbatim abstract; [src] = checked verbatim against the original page/PDF; [unchecked] = from a search excerpt, original not reachable (ACM 403), may be paraphrased
 - labels: A = automatic, V = verified/proven, M = memory-targeted; Y/N/P(artial)
 - not covered: Prusti, Creusot, Kani papers (only recalled), Fiat, Isabelle Refinement Framework, product programs
 
@@ -26,66 +26,68 @@ Method and caveats:
 ## closest works
 
 1. Chen et al., "Dargent: A silver bullet for verified data layout refinement", POPL 2023, https://www.trustworthy.systems/publications/papers/Chen_LOKMJR_23.pdf
-   - [WS] "Data descriptions in Dargent influence the generated definitions and proofs that constitute the compilation certificate between Cogent and the generated C code."
+   - [src] "The Dargent framework generates C code that manipulates data directly with the desired memory layout, while retaining the formal proof that this generated C code is correct with respect to the Cogent functional semantics."
    - A=P (layouts hand-written), V=Y, M=P; Cogent, not Rust
 2. Bruno et al., "Compiler-Assisted Object Inlining with Value Fields", PLDI 2021, https://dl.acm.org/doi/10.1145/3453483.3454034
-   - [WS] "memory footprint reduction of up to 40% and reduced GC pause times of up to 35%"
+   - [unchecked] "improvements in throughput of up to 3x, memory footprint of up to 40%, and GC pause times of up to 35%"
    - A=P (developer marks value fields), V=N, M=Y; framework-heavy Java (Spark, Spring)
 3. REM2.0, arXiv 2601.19207, https://arxiv.org/pdf/2601.19207
-   - [WS] "automatic, annotation-free proofs of equivalence between original and refactored code"; built on Charon + Aeneas
+   - [arXiv] "connecting to CHARON and AENEAS to generate Coq equivalence proofs for a supported Rust subset"
    - A=Y, V=Y, M=N; refactorings, not layout changes
 4. Lopes et al., "Alive2: bounded translation validation for LLVM", PLDI 2021, https://dl.acm.org/doi/pdf/10.1145/3453483.3454030
-   - [WS] "fully automatic through the use of an SMT solver, and requires no changes to LLVM."
+   - [unchecked] "fully automatic through the use of an SMT solver, and requires no changes to LLVM."
    - A=Y, V=P (bounded), M=N; no notion of changed data layout
 5. Kim, Ryu, Hong, R2C2, arXiv 2611.18036
    - [arXiv] "validates C-to-Rust translation by proving in Rocq that the Rust program refines the C program"
    - A=P (AI-assisted proofs), V=Y, M=N; recipe could transfer
 6. VERT, arXiv 2404.18852, https://arxiv.org/pdf/2404.18852
-   - LLM proposes Rust, Kani proves equivalence to an oracle from rWasm (paraphrase of [WS])
+   - LLM proposes Rust, Kani proves equivalence to an oracle from rWasm (my paraphrase, unchecked)
    - A=Y, V=P (bounded), M=N; same propose-then-check loop
 7. SWE-Opt, arXiv 2606.25530, https://arxiv.org/pdf/2606.25530
-   - [WS] scores "peak memory (reduce the maximum memory used during execution)"; agent "must also preserve externally observable behavior."
+   - [arXiv] "SWE-Opt pairs each task with parameterized tests to evaluate runtime, peak memory, and Time-Weighted Memory Usage (TWMU)."
    - A=Y, V=N (tests only), M=Y
 
 ## 1. footprint of Electron/Tauri/Rust-frontend apps
 
 - Malavolta et al., "Electron vs. Web", QUATIC 2024, http://www.ivanomalavolta.com/files/papers/QUATIC_2024_2.pdf
-  - [WS] "their Web-based counterparts tend to consume more energy and memory under various configurations."
+  - [src] "While Electron-based apps exhibit higher CPU utilization and in some cases slightly higher network usage, their Web-based counterparts tend to consume more energy and memory under various configurations."
   - only peer-reviewed Electron resource study found
 - non-paper measurements (measure only)
-  - empty window, Tauri 59.5 MiB vs Electron 86 MiB: https://wolinski.com/blog/tauri-vs-electron-ipc-memory.html
-  - Windows 11, private bytes Tauri 142 MB vs Electron 149 MB: https://dawloom.com/blog/tauri-vs-electron-vs-wpf-benchmark/
+  - [src] "An empty window took 59.5 MiB on Tauri and 86.0 MiB on Electron, counting every process." https://wolinski.com/blog/tauri-vs-electron-ipc-memory.html
+  - [src] "Idle memory was much closer: Tauri used 142 MB, Electron 149 MB, and WPF 74 MB." https://dawloom.com/blog/tauri-vs-electron-vs-wpf-benchmark/
   - Tauri memory grows with real use: https://github.com/tauri-apps/tauri/issues/5889
   - WebKitGTK helper processes hold much memory; sum all processes
-- Rust/Wasm frameworks: Dioxus 1.66x baseline memory in a js-framework-benchmark run quoted at https://github.com/setjoin/setjoin/issues/618; "Leptos 40% less than Yew" is a blog claim of unknown method
+- Rust/Wasm frameworks
+  - [src] GitHub comment, https://github.com/setjoin/setjoin/issues/618: "Dioxus (`1.27×` CPU, `1.66×` memory with 2× post-clear retention)"; baseline not named
+  - [src] NR Tech Studio blog: "In internal tests simulating 10,000 concurrent state updates, Leptos maintained a 40% lower memory footprint compared to Yew."; method unpublished
 - inference: Rust-side compression only reaches the app heap / Wasm linear memory, not the webview's fixed cost
 
 ## 2. automatic layout change and bloat (unverified)
 
 - Dolby, Chien, "An Automatic Object Inlining Optimization and Its Evaluation", PLDI 2000, https://dl.acm.org/doi/10.1145/349299.349344
-  - [WS] "optimizes class field layout to minimize code expansion."
+  - [unchecked] "optimizes class field layout to minimize code expansion."
   - A=Y, V=N, M=P
 - Xu et al., "Finding Low-Utility Data Structures", PLDI 2010
-  - [WS] "This disparity between the formation costs and accrued benefits of data structures is at the heart of much runtime bloat."
+  - [unchecked] "This disparity between the formation costs and accrued benefits of data structures is at the heart of much runtime bloat."
   - detection automatic, repair manual
   - related: Mitchell, Sevitsky OOPSLA 2007; Xu TOSEM 2015 http://web.cs.ucla.edu/~harryxu/papers/xu-tosem15.pdf
 - rustc field reordering / niche optimization (rust-lang PR #70477, MCP #922)
-  - [WS] "there's no formal proof of this and it's impossible to exhausively test, so we'd have to rely on convincing ourselves."
+  - [src] eddyb, PR #70477: "Perhaps, there's no formal proof of this and it's impossible to exhausively test, so we'd have to rely on convincing ourselves, …"
   - baseline any tool must beat; also unproven
-- LLM memory optimizers: MARCO arXiv 2505.03906 (peak memory −1.2% avg, per [WS]); EffiBench-X arXiv 2505.13004; no proofs
+- LLM memory optimizers: MARCO arXiv 2505.03906, [src] "On average, MARCO reduced peak memory consumption by 1.2%" (paper body, not abstract); EffiBench-X arXiv 2505.13004; no proofs
 
 ## 3. verified refinement and equivalence
 
 - Godlin, Strichman, "Regression verification: proving the equivalence of similar programs", STVR 2013, https://ofers.dds.technion.ac.il/publications/stvr12.pdf
-  - [WS] "proving two versions of a program equivalent circumvents the problem of specifying what the program should do"
+  - [src] "First, it mostly circumvents the problem of specifying what the program should do."
   - relies on similar structure; layout changes break it (inference)
 - survey of Reve, SymDiff, RVT, ARDiff: arXiv 2207.14364
 - LLM-Vectorizer, arXiv 2406.04693: LLM proposes, equivalence checker validates; speed, not memory
 - Compiling by Proving, arXiv 2509.21793: optimizations from proofs, tested on Rust MIR; speed
 - "A Refinement Methodology for Distributed Programs in Rust", https://dl.acm.org/doi/10.1145/3763119
-  - [WS] "bottom-up refinement, which allows verifying efficient Rust implementations"
+  - [unchecked] "bottom-up refinement, which allows us to verify efficient Rust implementations including ones not initially written with verification in mind"
 - "Verifying the Rust Standard Library", arXiv 2606.17374
-  - [WS] "a refinement checking step that mechanically verifies that every behavior of the original code is also a behavior of the annotated version."
+  - [arXiv] "discuss the practical value of machine-checked proofs for a subset of undefined behaviors"
 
 ## 4. Rust verifiers, relevance to this idea
 
@@ -93,7 +95,7 @@ Method and caveats:
   - [arXiv] "We leverage Rust's rich region-based type system to eliminate memory reasoning for many Rust programs, as long as they do not rely on interior mutability or unsafe code."
   - inference: UI frameworks rely on interior mutability → main blocker
 - RefinedRust, PLDI 2024, https://dl.acm.org/doi/10.1145/3656422
-  - [WS] "a refinement type system—proven sound in the Coq proof assistant—with the goal of establishing foundational semi-automated functional correctness verification of both safe and unsafe Rust code."
+  - [unchecked] "a refinement type system—proven sound in the Coq proof assistant—with the goal of establishing foundational semi-automated functional correctness verification of both safe and unsafe Rust code."
   - layout-aware types; candidate for unsafe packed representations
 - Gillian-Rust, arXiv 2403.15122
   - [arXiv] "split into powerful automated verification of safe Rust and targeted semi-automated verification of unsafe Rust."
@@ -104,6 +106,6 @@ Method and caveats:
 
 - no mechanized proof of virtual-DOM diff/patch correctness found; no verified Rust UI framework found
 - "Reactive Semantics for UI Description Languages", arXiv 2508.13610
-  - [WS] "mechanized the language and its semantics in the Rocq prover and built a prototype compiler"; compiler proof is future work
+  - [arXiv] "This preliminary work may be used as a stepping stone to produce a formally verified compiler for UIDLs."
 - React-tRace, arXiv 2507.05234: React Hooks semantics, not mechanized
 - Willow, arXiv 2607.27074: type-and-effect system for render-based reactive programs
