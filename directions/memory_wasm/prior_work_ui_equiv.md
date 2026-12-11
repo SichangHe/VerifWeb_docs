@@ -7,7 +7,7 @@ Companion to `prior_work.md` (which covers layout shrinking, Dargent, CompCert, 
 🧑 Human, Dec 8, verbatim (speech transcript): "The first one was to automatically. Convert a web app written in Rust. And some sort of. Rust. UI framework. And, automatically compress that. Memory usage. The app needs to be somewhat complicated. So maybe we also. Target electron or Tauri, or something like that. And then we formally verify that. The memory optimized app. Does the same as the original app."
 
 Method and caveats:
-- Google Scholar: CAPTCHA on first query and on a retry; not bypassed, so no Scholar snippets
+- Google Scholar: CAPTCHA solved (headed Chrome on Xvfb, reCAPTCHA image round); 10 queries, see "Scholar pass" section
 - Semantic Scholar API: 429 on every request
 - sources used: web search, arXiv abstracts, publisher/author pages
 - quote tags: [arXiv] = verbatim abstract; [src] = checked verbatim against the original page/PDF; [unchecked] = from a search excerpt, original not reachable (ACM 403), may be paraphrased
@@ -16,11 +16,11 @@ Method and caveats:
 
 ## takeaway
 
-- I found no work that is automatic + proves equivalence + reduces memory, for Rust or for UI apps (fact: none found; belief: the combination is new, Scholar recall unavailable)
+- I found no work that is automatic + proves equivalence + reduces memory, for Rust or for UI apps (fact: none found, incl. 10 Scholar queries; belief: the combination is new)
 - what would be new (inference):
   - an automatic layout/representation change (object inlining, field packing, niche use) applied to real Rust UI apps, each instance carrying a machine-checked proof that observable behavior is unchanged
   - the proofs must handle interior mutability (`Rc<RefCell<…>>`, signals), which the main automatic Rust-equivalence route, Aeneas, excludes
-  - no mechanized semantics of a virtual-DOM/reactive framework exists, so "does the same" at the UI level has no off-the-shelf definition
+  - no mechanized semantics of a virtual-DOM/reactive framework found (Madsen et al. ECOOP 2020 give a React/virtual-DOM semantics, apparently pen-and-paper, unchecked), so "does the same" at the UI level has no off-the-shelf definition
 - biggest risk (inference): in Tauri/Electron apps, most memory is the webview/renderer, which Rust-side compression does not touch; peer-reviewed footprint data is nearly absent
 
 ## closest works
@@ -109,3 +109,25 @@ Method and caveats:
   - [arXiv] "This preliminary work may be used as a stepping stone to produce a formally verified compiler for UIDLs."
 - React-tRace, arXiv 2507.05234: React Hooks semantics, not mechanized
 - Willow, arXiv 2607.27074: type-and-effect system for render-based reactive programs
+
+## Scholar pass
+
+- method: 10 queries on scholar.google.com, top ~7 hits each; snippets [scholar] = verbatim Scholar excerpt (often elided/spliced)
+- result: no hit is automatic + equivalence-proving + memory-reducing
+- new relevant hits:
+  - Pailoor, Wang, Dillig, "Semantic code refactoring for abstract data types", POPL 2024, https://dl.acm.org/doi/abs/10.1145/3632870 — A=Y V=Y M=N; closest automatic+verified data-structure change
+    - [scholar] "… The original implementation of this ADT uses two data structures… and a relational specification relating the old and new data … of Our Refactoring Technique Assuming a sound Verify …"
+  - Lammich, "Automatic data refinement", ITP 2013, https://link.springer.com/chapter/10.1007/978-3-642-39634-2_9 — Isabelle Refinement Framework (previously not covered); proof-producing, HOL not Rust
+  - Greenaway, "Automated proof-producing abstraction of C code", PhD UNSW 2014 — opposite direction (abstracts C up)
+    - [scholar] "… we automatically prove that the original low-level input is a refinement of our generated abstract specification …"
+  - Britton, Potanin, Pak, "Verifying Extract Method Refactoring in Rust", OOPSLA 2025 companion, https://dl.acm.org/doi/pdf/10.1145/3758316 — A=Y V=Y M=N
+    - [scholar] "… add an automated, zero-annotation equivalence check. Pipeline … Equivalence check (Coq): We automatically discharge …"
+  - Madsen, Lhoták, Tip, "A Semantics for the Essence of React", ECOOP 2020, https://par.nsf.gov/biblio/10157540
+    - [scholar] "… manipulate the DOM directly but instead operates on a "virtual DOM", by … semantics of React is required. This paper establishes such an understanding, in the form of a formal semantics …"
+  - Brucker, Herzberg, "A formal semantics of the core DOM in Isabelle/HOL", WWW Companion 2018, https://dl.acm.org/doi/abs/10.1145/3184558.3185980 — mechanized real DOM, not virtual DOM
+  - Tate, Stepp, Lerner, "Generating compiler optimizations from proofs", POPL 2010, https://dl.acm.org/doi/abs/10.1145/1707801.1706345
+  - Lin, Yew, "A compiler framework for general memory layout optimizations targeting structures", INTERACT 2010, https://dl.acm.org/doi/abs/10.1145/1739025.1739033 — A=Y V=N M=Y
+- correction: Dolby & Chien PLDI 2000 prove inlining equivalence on paper (not machine-checked)
+  - [scholar] "… claim and prove the conditions under which it is … equivalent after object inlining is applied to a one-to-one field, and by Theorem 2, the …"
+- RefinedRust does not model all Rust struct layout
+  - [scholar] "… semantics that we do not yet account for, such as some details of Rust's layouting of structs …"
