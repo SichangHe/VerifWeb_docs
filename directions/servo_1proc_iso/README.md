@@ -25,6 +25,15 @@ Details: `servo_boundaries.md` (code reading, Servo commit c15869a, Dec 2026), `
 4. verify the extracted core: event-loop assignment (~150 LOC), key derivation + routing (~330 LOC), net key functions; tool choice below
 5. experiments: deferred (CPU freeze); later, cross-tab leak tests + WPT storage-partitioning suite
 
-## Open choices
-- tool: Verus (in-tree Rust proofs, verified Rust systems exist) vs Aeneas→Lean (Quark-style trace theorem, less annotation in Servo)
-- threat model: buggy-but-honest page logic only, or a compromised script thread too
+## Decisions
+- 🧑 Dec 10 (speech transcript): "The whole reason why we chose servo is you. We can use Rust. And ideally, the guarantee should be as strong as possible. As we can do them, of course. Ultimately, it depends."
+- [I] read as: tool = Verus (proofs in Rust); threat model = compromised script thread (sends arbitrary requests, forged origins)
+
+## Status
+- `partition.rs`: Verus model of a shared service, verified (Verus 0.2026.12.06, z3 4.16.0; 8 verified, 0 errors)
+  - service derives the key from the channel's pipeline id via the constellation registry, ignores the request's claimed key
+  - theorem_noninterference: a partition's state after any interleaving = after deleting all other partitions' events, forged ones included
+  - theorem_outputs: same for every reply to that partition
+  - sanity check: making the service trust the claimed key breaks the proof ("postcondition not satisfied")
+- [I] limits: abstract model, not Servo code yet; registry fixed (no pipeline creation/teardown); key function abstract; one store
+- next: (a) lifecycle (pipeline create/close, id reuse) in the model; (b) port to Servo's storage thread as verified exec code; (b) needs a Servo build (CPU freeze)
