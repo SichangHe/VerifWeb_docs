@@ -1,0 +1,470 @@
+diff --git a/components/constellation/constellation.rs b/components/constellation/constellation.rs
+index 4f20c3692..30ad941ce 100644
+--- a/components/constellation/constellation.rs
++++ b/components/constellation/constellation.rs
+@@ -931,6 +931,23 @@ where
+         }
+     }
+ 
++    /// Tell web storage that `event_loop` hosts `webview` and serves `site`.
++    fn grant_web_storage(&self, event_loop: &EventLoop, webview: WebViewId, site: Option<Host>) {
++        let storage_threads = if event_loop.is_private() {
++            &self.private_storage_threads
++        } else {
++            &self.public_storage_threads
++        };
++        let grant = WebStorageThreadMsg::Grant {
++            event_loop: event_loop.id(),
++            webview,
++            site,
++        };
++        if let Err(error) = GenericSend::send(storage_threads, grant) {
++            warn!("Failed to grant web storage access: {error:?}");
++        }
++    }
++
+     fn get_event_loop_for_new_pipeline(
+         &self,
+         load_data: &LoadData,
+@@ -1050,6 +1067,15 @@ where
+             Ok(event_loop) => event_loop,
+             Err(error) => return self.handle_send_error(new_pipeline_id, error),
+         };
++        let site = if load_data
++            .creation_sandboxing_flag_set
++            .contains(SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG)
++        {
++            None
++        } else {
++            registered_domain_name(&load_data.url)
++        };
++        self.grant_web_storage(&event_loop, webview_id, site);
+ 
+         let user_content_manager_id = self
+             .webviews
+@@ -2263,10 +2289,11 @@ where
+         };
+         request.creation.init.resource_threads = resource_threads.clone();
+         request.creation.init.storage_threads = if is_private {
+-            self.private_storage_threads.clone()
++            &self.private_storage_threads
+         } else {
+-            self.public_storage_threads.clone()
+-        };
++            &self.public_storage_threads
++        }
++        .scoped_to(ScriptEventLoopId::new());
+         request.creation.init.script_to_constellation_chan = self.script_sender.clone();
+         request.creation.init.pipeline_id = pipeline_id;
+         request.creation.init.online = self.online;
+@@ -4091,7 +4118,7 @@ where
+             new_browsing_context_id,
+             new_webview_id,
+             Some(opener_browsing_context_id),
+-            script_sender,
++            script_sender.clone(),
+             self.paint_proxy.clone(),
+             // New auxiliary WebViews start out as visible. The embedder can still
+             // hide it with an explicit call to `WebView::hide()` in which case a
+@@ -4099,6 +4126,7 @@ where
+             false, /* hidden */
+             load_data,
+         );
++        self.grant_web_storage(&script_sender, new_webview_id, None);
+         let _ = response_sender.send(Some(AuxiliaryWebViewCreationResponse {
+             new_webview_id,
+             new_pipeline_id,
+diff --git a/components/constellation/event_loop.rs b/components/constellation/event_loop.rs
+index 10771bf49..d8ebd0c37 100644
+--- a/components/constellation/event_loop.rs
++++ b/components/constellation/event_loop.rs
+@@ -67,13 +67,14 @@ impl EventLoop {
+         } else {
+             constellation.public_resource_threads.clone()
+         };
++        let event_loop_id = ScriptEventLoopId::new();
+         let storage_threads = if is_private {
+-            constellation.private_storage_threads.clone()
++            &constellation.private_storage_threads
+         } else {
+-            constellation.public_storage_threads.clone()
+-        };
++            &constellation.public_storage_threads
++        }
++        .scoped_to(event_loop_id);
+ 
+-        let event_loop_id = ScriptEventLoopId::new();
+         let initial_script_state = InitialScriptState {
+             id: event_loop_id,
+             script_to_constellation_sender: constellation.script_sender.clone(),
+diff --git a/components/shared/net/pub_domains.rs b/components/shared/net/pub_domains.rs
+index d35b31c20..20ccbd7bb 100644
+--- a/components/shared/net/pub_domains.rs
++++ b/components/shared/net/pub_domains.rs
+@@ -199,11 +199,16 @@ pub fn is_same_site(site_a: &ImmutableOrigin, site_b: &ImmutableOrigin) -> bool
+ /// Returns the registered suffix for the host name if it is a domain.
+ /// Leaves the host name alone if it is an IP address.
+ pub fn registered_domain_name(url: &ServoUrl) -> Option<Host> {
+-    match url.origin() {
++    origin_registered_domain_name(&url.origin())
++}
++
++/// The key the constellation groups event loops by: registrable domain or IP, `None` if opaque.
++pub fn origin_registered_domain_name(origin: &ImmutableOrigin) -> Option<Host> {
++    match origin {
+         ImmutableOrigin::Tuple(_, Host::Domain(domain), _) => {
+             Some(Host::Domain(String::from(reg_suffix(&domain))))
+         },
+-        ImmutableOrigin::Tuple(_, ip, _) => Some(ip),
++        ImmutableOrigin::Tuple(_, ip, _) => Some(ip.clone()),
+         ImmutableOrigin::Opaque(_) => None,
+     }
+ }
+diff --git a/components/shared/storage/lib.rs b/components/shared/storage/lib.rs
+index 62a6a1b8d..371d4874c 100644
+--- a/components/shared/storage/lib.rs
++++ b/components/shared/storage/lib.rs
+@@ -5,6 +5,7 @@
+ use malloc_size_of::malloc_size_of_is_0;
+ use serde::{Deserialize, Serialize};
+ use servo_base::generic_channel::{self, GenericCallback, GenericSend, GenericSender, SendResult};
++use servo_base::id::ScriptEventLoopId;
+ use servo_url::ImmutableOrigin;
+ 
+ use crate::cache_storage::CacheStorageThreadMessage;
+@@ -40,6 +41,31 @@ impl StorageThreads {
+         }
+     }
+ 
++    /// Copy whose web storage sender is a fresh channel owned by `event_loop`.
++    /// A forwarder thread stamps every message with `event_loop`, so the storage thread
++    /// learns the sender from the channel, never from message contents.
++    /// The forwarder exits when every copy of the new sender is dropped.
++    pub fn scoped_to(&self, event_loop: ScriptEventLoopId) -> StorageThreads {
++        let (sender, receiver) =
++            generic_channel::channel::<WebStorageThreadMsg>().expect("Scoped web storage chan");
++        let web_storage_thread = self.web_storage_thread.clone();
++        std::thread::Builder::new()
++            .name(format!("WebStorageScope{event_loop:?}"))
++            .spawn(move || {
++                while let Ok(msg) = receiver.recv() {
++                    let stamped = WebStorageThreadMsg::FromScript(event_loop, Box::new(msg));
++                    if web_storage_thread.send(stamped).is_err() {
++                        break;
++                    }
++                }
++            })
++            .expect("Thread spawning failed");
++        StorageThreads {
++            web_storage_thread: sender,
++            ..self.clone()
++        }
++    }
++
+     pub fn persisted(
+         &self,
+         origin: ImmutableOrigin,
+diff --git a/components/shared/storage/webstorage_thread.rs b/components/shared/storage/webstorage_thread.rs
+index 89aa41ca2..a69d31343 100644
+--- a/components/shared/storage/webstorage_thread.rs
++++ b/components/shared/storage/webstorage_thread.rs
+@@ -6,8 +6,8 @@ use malloc_size_of_derive::MallocSizeOf;
+ use profile_traits::mem::ReportsChan;
+ use serde::{Deserialize, Serialize};
+ use servo_base::generic_channel::GenericSender;
+-use servo_base::id::WebViewId;
+-use servo_url::ImmutableOrigin;
++use servo_base::id::{ScriptEventLoopId, WebViewId};
++use servo_url::{Host, ImmutableOrigin};
+ 
+ #[derive(Clone, Copy, Debug, Deserialize, PartialEq, MallocSizeOf, Serialize)]
+ pub enum WebStorageType {
+@@ -111,4 +111,15 @@ pub enum WebStorageThreadMsg {
+ 
+     /// Measure memory used by this thread and send the report over the provided channel.
+     CollectMemoryReport(ReportsChan),
++
++    /// Constellation only: event loop `event_loop` hosts `webview` and serves site `site`.
++    Grant {
++        event_loop: ScriptEventLoopId,
++        webview: WebViewId,
++        site: Option<Host>,
++    },
++
++    /// A message from a script event loop's own channel, stamped by its forwarder.
++    /// Only checked data requests within the loop's grant are served.
++    FromScript(ScriptEventLoopId, Box<WebStorageThreadMsg>),
+ }
+diff --git a/components/storage/tests/webstorage.rs b/components/storage/tests/webstorage.rs
+index 981f01a58..4a1959bb1 100644
+--- a/components/storage/tests/webstorage.rs
++++ b/components/storage/tests/webstorage.rs
+@@ -5,7 +5,8 @@
+ use profile::mem as profile_mem;
+ use servo_base::generic_channel as base_channel;
+ use servo_base::generic_channel::GenericSend;
+-use servo_base::id::TEST_WEBVIEW_ID;
++use net_traits::pub_domains::registered_domain_name;
++use servo_base::id::{ScriptEventLoopId, TEST_WEBVIEW_ID};
+ use servo_default_resources as _;
+ use servo_url::{ImmutableOrigin, ServoUrl};
+ use storage::DataDirectory;
+@@ -455,3 +456,30 @@ fn no_storage_type_conflict() {
+     let result = test.get_item(WebStorageType::Session, &url.origin(), "key".into());
+     assert_eq!(result, None);
+ }
++
++/// A script event loop's channel reaches only its own site, even with a forged origin.
++#[test]
++fn scoped_channel_rejects_other_sites() {
++    let (_data, _private_data, (_, threads)) = WebStorageTest::create_threads();
++    let site_of = |url: &str| registered_domain_name(&ServoUrl::parse(url).unwrap());
++    let a = ServoUrl::parse("https://a.com").unwrap().origin();
++    let (loop_a, loop_b) = (ScriptEventLoopId::new(), ScriptEventLoopId::new());
++    for (event_loop, site) in [(loop_a, site_of("https://a.com")), (loop_b, site_of("https://b.com"))] {
++        let grant = WebStorageThreadMsg::Grant { event_loop, webview: TEST_WEBVIEW_ID, site };
++        threads.send(grant).unwrap();
++    }
++    let (scoped_a, scoped_b) = (threads.scoped_to(loop_a), threads.scoped_to(loop_b));
++    let get = |threads: &StorageThreads| {
++        let (sender, receiver) = base_channel::channel().unwrap();
++        let msg = WebStorageThreadMsg::GetItem(sender, WebStorageType::Local, TEST_WEBVIEW_ID, a.clone(), "k".into());
++        threads.send(msg).unwrap();
++        receiver.recv().ok()
++    };
++    let (sender, receiver) = base_channel::channel().unwrap();
++    let msg = WebStorageThreadMsg::SetItem(sender, WebStorageType::Local, TEST_WEBVIEW_ID, a.clone(), "k".into(), "v".into());
++    scoped_a.send(msg).unwrap();
++    assert!(receiver.recv().unwrap().is_ok());
++    assert_eq!(get(&scoped_a), Some(Some("v".into())));
++    assert_eq!(get(&scoped_b), None, "b.com's loop read a.com's storage");
++    assert_eq!(get(&threads.scoped_to(ScriptEventLoopId::new())), None, "ungranted loop got access");
++}
+diff --git a/components/storage/webstorage/mod.rs b/components/storage/webstorage/mod.rs
+index a887ba321..d97d9ad55 100644
+--- a/components/storage/webstorage/mod.rs
++++ b/components/storage/webstorage/mod.rs
+@@ -14,18 +14,18 @@ use std::thread;
+ use log::warn;
+ use malloc_size_of::MallocSizeOf;
+ use malloc_size_of_derive::MallocSizeOf;
+-use net_traits::pub_domains::registered_domain_name;
++use net_traits::pub_domains::{origin_registered_domain_name, registered_domain_name};
+ use profile_traits::mem::{
+     ProcessReports, ProfilerChan as MemProfilerChan, Report, ReportKind, perform_memory_report,
+ };
+ use profile_traits::path;
+-use rustc_hash::FxHashMap;
++use rustc_hash::{FxHashMap, FxHashSet};
+ use serde::{Deserialize, Serialize};
+ use servo_base::generic_channel::{self, GenericReceiver, GenericSender};
+-use servo_base::id::WebViewId;
++use servo_base::id::{ScriptEventLoopId, WebViewId};
+ use servo_base::threadpool::ThreadPool;
+ use servo_base::{read_json_from_file, write_json_to_file};
+-use servo_url::{ImmutableOrigin, ServoUrl};
++use servo_url::{Host, ImmutableOrigin, ServoUrl};
+ use storage_traits::webstorage_thread::{OriginDescriptor, WebStorageThreadMsg, WebStorageType};
+ use uuid::Uuid;
+ 
+@@ -213,6 +213,24 @@ struct WebStorageManager {
+     storage_directory: Option<PathBuf>,
+     thread_pool: Arc<ThreadPool>,
+     environments: FxHashMap<ImmutableOrigin, WebStorageEnvironment<SqliteEngine>>,
++    /// What each script event loop may access, as granted by the constellation.
++    grants: FxHashMap<ScriptEventLoopId, Grant>,
++}
++
++/// Partition of one script event loop: the site it serves and the webviews it hosts.
++#[derive(Default)]
++struct Grant {
++    site: Option<Host>,
++    webviews: FxHashSet<WebViewId>,
++}
++
++impl Grant {
++    /// Whether a data request from this loop for (`webview`, `origin`) stays in its partition.
++    fn allows(&self, webview: WebViewId, origin: &ImmutableOrigin) -> bool {
++        self.webviews.contains(&webview) &&
++            self.site.is_some() &&
++            origin_registered_domain_name(origin) == self.site
++    }
+ }
+ 
+ impl WebStorageManager {
+@@ -235,70 +253,124 @@ impl WebStorageManager {
+             storage_directory,
+             thread_pool: ThreadPool::global(),
+             environments: FxHashMap::default(),
++            grants: FxHashMap::default(),
+         }
+     }
+ }
+ 
+ impl WebStorageManager {
+     fn start(&mut self) {
+-        loop {
+-            match self.port.recv().unwrap() {
+-                WebStorageThreadMsg::Length(sender, storage_type, webview_id, url) => {
+-                    self.length(sender, storage_type, webview_id, url)
+-                },
+-                WebStorageThreadMsg::Key(sender, storage_type, webview_id, url, index) => {
+-                    self.key(sender, storage_type, webview_id, url, index)
+-                },
+-                WebStorageThreadMsg::Keys(sender, storage_type, webview_id, url) => {
+-                    self.keys(sender, storage_type, webview_id, url)
+-                },
+-                WebStorageThreadMsg::SetItem(
+-                    sender,
+-                    storage_type,
+-                    webview_id,
+-                    url,
+-                    name,
+-                    value,
+-                ) => {
+-                    self.set_item(sender, storage_type, webview_id, url, name, value);
+-                },
+-                WebStorageThreadMsg::GetItem(sender, storage_type, webview_id, url, name) => {
+-                    self.request_item(sender, storage_type, webview_id, url, name)
+-                },
+-                WebStorageThreadMsg::RemoveItem(sender, storage_type, webview_id, url, name) => {
+-                    self.remove_item(sender, storage_type, webview_id, url, name);
+-                },
+-                WebStorageThreadMsg::Clear(sender, storage_type, webview_id, url) => {
+-                    self.clear(sender, storage_type, webview_id, url);
+-                },
+-                WebStorageThreadMsg::Clone {
+-                    sender,
+-                    src: src_webview_id,
+-                    dest: dest_webview_id,
++        while let Ok(msg) = self.port.recv() {
++            let msg = match msg {
++                WebStorageThreadMsg::Grant {
++                    event_loop,
++                    webview,
++                    site,
+                 } => {
+-                    self.clone(src_webview_id, dest_webview_id);
+-                    let _ = sender.send(());
+-                },
+-                WebStorageThreadMsg::ListOrigins(sender, storage_type) => {
+-                    let _ = sender.send(self.origin_descriptors(storage_type));
+-                },
+-                WebStorageThreadMsg::ClearDataForSites(sender, storage_type, sites) => {
+-                    self.clear_data_for_sites(storage_type, &sites);
+-                    let _ = sender.send(());
+-                },
+-                WebStorageThreadMsg::CollectMemoryReport(sender) => {
+-                    let reports = self.collect_memory_reports();
+-                    sender.send(ProcessReports::new(reports));
++                    let grant = self.grants.entry(event_loop).or_default();
++                    grant.site = grant.site.take().or(site);
++                    grant.webviews.insert(webview);
++                    continue;
+                 },
+-                WebStorageThreadMsg::Exit(sender) => {
+-                    // Nothing to do since we save localstorage set eagerly.
+-                    let _ = sender.send(());
+-                    break;
++                WebStorageThreadMsg::FromScript(event_loop, msg) => {
++                    if !self.script_may_send(event_loop, &msg) {
++                        warn!("Dropping web storage request outside {event_loop:?}'s partition");
++                        continue;
++                    }
++                    *msg
+                 },
++                msg => msg,
++            };
++            if !self.handle(msg) {
++                break;
+             }
+         }
+     }
+ 
++    /// Whether a script event loop may send `msg`: only data requests within its grant.
++    fn script_may_send(&self, event_loop: ScriptEventLoopId, msg: &WebStorageThreadMsg) -> bool {
++        let Some(grant) = self.grants.get(&event_loop) else {
++            return false;
++        };
++        match msg {
++            WebStorageThreadMsg::Length(_, _, webview, origin) |
++            WebStorageThreadMsg::Key(_, _, webview, origin, _) |
++            WebStorageThreadMsg::Keys(_, _, webview, origin) |
++            WebStorageThreadMsg::GetItem(_, _, webview, origin, _) |
++            WebStorageThreadMsg::SetItem(_, _, webview, origin, _, _) |
++            WebStorageThreadMsg::RemoveItem(_, _, webview, origin, _) |
++            WebStorageThreadMsg::Clear(_, _, webview, origin) => grant.allows(*webview, origin),
++            WebStorageThreadMsg::Clone { src, dest, .. } => {
++                grant.webviews.contains(src) &&
++                    grant.webviews.contains(dest) &&
++                    !self.session_data.contains_key(dest)
++            },
++            _ => false,
++        }
++    }
++
++    /// Serve one trusted message; returns `false` on `Exit`.
++    fn handle(&mut self, msg: WebStorageThreadMsg) -> bool {
++        match msg {
++            WebStorageThreadMsg::Length(sender, storage_type, webview_id, url) => {
++                self.length(sender, storage_type, webview_id, url)
++            },
++            WebStorageThreadMsg::Key(sender, storage_type, webview_id, url, index) => {
++                self.key(sender, storage_type, webview_id, url, index)
++            },
++            WebStorageThreadMsg::Keys(sender, storage_type, webview_id, url) => {
++                self.keys(sender, storage_type, webview_id, url)
++            },
++            WebStorageThreadMsg::SetItem(
++                sender,
++                storage_type,
++                webview_id,
++                url,
++                name,
++                value,
++            ) => {
++                self.set_item(sender, storage_type, webview_id, url, name, value);
++            },
++            WebStorageThreadMsg::GetItem(sender, storage_type, webview_id, url, name) => {
++                self.request_item(sender, storage_type, webview_id, url, name)
++            },
++            WebStorageThreadMsg::RemoveItem(sender, storage_type, webview_id, url, name) => {
++                self.remove_item(sender, storage_type, webview_id, url, name);
++            },
++            WebStorageThreadMsg::Clear(sender, storage_type, webview_id, url) => {
++                self.clear(sender, storage_type, webview_id, url);
++            },
++            WebStorageThreadMsg::Clone {
++                sender,
++                src: src_webview_id,
++                dest: dest_webview_id,
++            } => {
++                self.clone(src_webview_id, dest_webview_id);
++                let _ = sender.send(());
++            },
++            WebStorageThreadMsg::ListOrigins(sender, storage_type) => {
++                let _ = sender.send(self.origin_descriptors(storage_type));
++            },
++            WebStorageThreadMsg::ClearDataForSites(sender, storage_type, sites) => {
++                self.clear_data_for_sites(storage_type, &sites);
++                let _ = sender.send(());
++            },
++            WebStorageThreadMsg::CollectMemoryReport(sender) => {
++                let reports = self.collect_memory_reports();
++                sender.send(ProcessReports::new(reports));
++            },
++            WebStorageThreadMsg::Exit(sender) => {
++                // Nothing to do since we save localstorage set eagerly.
++                let _ = sender.send(());
++                return false;
++            },
++            WebStorageThreadMsg::Grant { .. } | WebStorageThreadMsg::FromScript(..) => {
++                warn!("Unexpected nested web storage grant or script message");
++            },
++        }
++        true
++    }
++
+     fn collect_memory_reports(&self) -> Vec<Report> {
+         let mut reports = vec![];
+         perform_memory_report(|ops| {
