@@ -36,4 +36,10 @@ Details: `servo_boundaries.md` (code reading, Servo commit c15869a, Dec 2026), `
   - theorem_outputs: same for every reply to that partition
   - sanity check: making the service trust the claimed key breaks the proof ("postcondition not satisfied")
 - [I] limits: abstract model, not Servo code yet; registry fixed (no pipeline creation/teardown); key function abstract; one store
-- next: (a) lifecycle (pipeline create/close, id reuse) in the model; (b) port to Servo's storage thread as verified exec code; (b) needs a Servo build (CPU freeze)
+- `lifecycle.rs`: adds script threads, pipeline create/close; verified (7 verified, 0 errors)
+  - attacker: a compromised thread sends anything on any channel it ever held, incl. closed pipelines'
+  - theorem_noninterference: a partition's store entry and control state are unchanged by deleting all sends from other partitions' threads
+  - key invariant: every channel a thread holds names a closed pipeline or one with the thread's key
+  - sanity checks, each breaks the proof: reusing pipeline ids; trusting the claimed key; re-keying a live thread
+  - [I] implication for Servo: isolation granularity = script thread; a thread must host only one partition, so event-loop assignment (keyed by eTLD+1 today) must match the partition key, and pipeline ids must never be reused
+- next: port to Servo's storage thread as verified exec code; needs a Servo build (CPU freeze, so via `cpu-run LOW`)
