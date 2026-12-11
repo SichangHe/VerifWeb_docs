@@ -15,7 +15,7 @@ verilith proves everything up to "the handler gets exactly the request the RFC p
 One declarative table, as data:
 - route: method set, path pattern (`/users/{id:u64}/posts`), handler
 - input schema: typed path, query and body fields (JSON body via verilith-json)
-- policy: a small predicate language over principal and fields, e.g. `principal.id == path.id || principal.role == "admin"`
+- policy: a plain Rust function per route, `fn(&Principal, &Args) -> bool`, optionally verified by the developer in Verus; no policy language (🧑 human, Dec 10: "why do we need a policy language")
 - principal source: signed session token, bearer token or TLS client certificate (verilith-tls already proves the certificate check)
 
 ## The theorem, proved once for every table (the Anvil analogue)
@@ -50,4 +50,3 @@ Agent opinion: the novelty is
 ## Open questions for the human
 
 - is "the handler runs only when the declared routing, schema and policy say so" the right bar, or should it go further, e.g. handler output to a spec, DB access policy, or liveness?
-- policy language: reuse AWS Cedar's syntax and semantics, or a minimal custom one?
