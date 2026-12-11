@@ -1,0 +1,21 @@
+[package]
+name = "verilith-app"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Verified routing, typed path extraction and authorization on top of verilith-server"
+publish = false
+
+[package.metadata.verus]
+verify = true
+
+[dependencies]
+verilith-server = "=0.1.0"
+verilith-text = "=0.1.0"
+vstd = "=0.0.0-2026-11-22-0344"
+
+[[example]]
+name = "notes"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(verus_keep_ghost)", "cfg(verus_only)"] }
