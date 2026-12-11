@@ -151,8 +151,7 @@ dependencies = [
 [[package]]
 name = "verilith-server"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1f06b7ca6ca38d1fe4c0385c2c11c230081335d4775ba996b286edab8ff1db88"
+source = "git+https://github.com/SichangHe/verilith-server?rev=f5c25b03cf1d48b58ec2409ddd7a74b34d945e24#f5c25b03cf1d48b58ec2409ddd7a74b34d945e24"
 dependencies = [
  "verilith-core",
  "verilith-h2",

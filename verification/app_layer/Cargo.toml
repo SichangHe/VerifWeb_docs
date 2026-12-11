@@ -10,7 +10,7 @@ publish = false
 verify = true
 
 [dependencies]
-verilith-server = "=0.1.0"
+verilith-server = { git = "https://github.com/SichangHe/verilith-server", rev = "f5c25b03cf1d48b58ec2409ddd7a74b34d945e24" }
 verilith-text = "=0.1.0"
 verilith-json = "=0.1.0"
 verilith-url = "=0.1.0"

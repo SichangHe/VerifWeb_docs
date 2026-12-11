@@ -32,7 +32,12 @@ changes vs design.md theorem, and why
 
 trusted
 - `src/app.rs` glue: builds table, calls `dispatch`, runs chosen handler, maps `allow` to the route's rule
-- verilith-server's `Request` (`target`, `body`, `header()`) bridge is outside Verus; we trust it returns what verilith's verified parser produced
+- verilith-server bridge from its verified parser to `Request`, partly shrunk
+    - fork: github.com/SichangHe/verilith-server (crates.io 0.1.0; upstream git repo not public)
+    - HTTP/1: new verified `Core::ready_parts` → method, target, body proved equal to the parsed request's spans and body (`first(rest, max)`)
+        - still trusted: `h1.rs` calls it and puts results in `Request` (3 lines); `header()` lookup
+    - HTTP/2, HTTP/3: `Request` still built by unverified code
+    - fork verifies whole: `355 verified, 0 errors`
 - verilith's own TCB; handler bodies
 
 run
