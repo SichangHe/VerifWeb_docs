@@ -10,6 +10,11 @@ use vstd::prelude::*;
 use verilith_text as _;
 
 use vstd::slice::slice_subrange;
+#[cfg(verus_keep_ghost)]
+use verilith_url::searchparams::find;
+use crate::fields::{fields, json_pairs_exec, query_pairs_exec, Field};
+#[cfg(verus_keep_ghost)]
+use crate::fields::{json_pairs, query_pairs, fields_spec};
 use verilith_server::path::resolve_exec;
 #[cfg(verus_keep_ghost)]
 use verilith_server::path::{resolve, views};
@@ -37,6 +42,10 @@ pub struct Route {
     /// No principal needed and no access rule run. Otherwise the app's
     /// access rule for this route decides (see [`dispatch`]).
     pub public: bool,
+    /// Declared query fields, then JSON body fields; their values follow
+    /// the path arguments in [`Args`]. No body fields: the body is not read.
+    pub query: Vec<Field>,
+    pub body: Vec<Field>,
 }
 
 pub struct Principal {
@@ -172,12 +181,40 @@ pub open spec fn first_hit(t: Seq<Route>, segs: Seq<Seq<u8>>, bit: u16, i: int) 
     }
 }
 
+/// The target up to the first `?`, and the query after it.
+pub open spec fn target_path(t: Seq<u8>) -> Seq<u8> {
+    t.subrange(0, find(t, 0x3f, 0))
+}
+
+pub open spec fn target_query(t: Seq<u8>) -> Seq<u8> {
+    let q = find(t, 0x3f, 0);
+    if q < t.len() { t.subrange(q + 1, t.len() as int) } else { Seq::empty() }
+}
+
+/// Route `r`'s query then body field values.
+pub open spec fn input_spec(r: Route, q: Seq<u8>, b: Seq<u8>) -> Option<Seq<ArgV>> {
+    match fields_spec(query_pairs(q), r.query@, false) {
+        None => None,
+        Some(qa) => if r.body@.len() == 0 {
+            Some(qa)
+        } else {
+            match json_pairs(b) {
+                None => None,
+                Some(ps) => match fields_spec(ps, r.body@, true) {
+                    None => None,
+                    Some(ba) => Some(qa + ba),
+                },
+            }
+        },
+    }
+}
+
 /// The theorem's right-hand side: what must happen to a request with
-/// method `m`, path `path` (the target before `?`), and a principal iff
+/// method `m`, request target `target`, body `b`, and a principal iff
 /// `who`. `Gate(i, a)`: route `i`'s access rule decides between calling it
 /// with `a` and 403.
-pub open spec fn dispatch_spec(t: Seq<Route>, m: Seq<u8>, path: Seq<u8>, who: bool) -> OutV {
-    match resolve(path) {
+pub open spec fn dispatch_spec(t: Seq<Route>, m: Seq<u8>, target: Seq<u8>, b: Seq<u8>, who: bool) -> OutV {
+    match resolve(target_path(target)) {
         None => OutV::Status(400),
         Some(segs) => match first_hit(t, segs, method_bit(m), 0) {
             None => if exists|j: int| 0 <= j < t.len() && #[trigger] pat_match(t[j].pattern@, segs) {
@@ -185,14 +222,15 @@ pub open spec fn dispatch_spec(t: Seq<Route>, m: Seq<u8>, path: Seq<u8>, who: bo
             } else {
                 OutV::Status(404)
             },
-            Some(i) => {
-                let a = args_of(t[i].pattern@, segs);
-                if t[i].public {
-                    OutV::Call(i as usize, a)
-                } else if !who {
-                    OutV::Status(401)
-                } else {
-                    OutV::Gate(i as usize, a)
+            Some(i) => if !t[i].public && !who {
+                OutV::Status(401)
+            } else {
+                match input_spec(t[i], target_query(target), b) {
+                    None => OutV::Status(400),
+                    Some(x) => {
+                        let a = args_of(t[i].pattern@, segs) + x;
+                        if t[i].public { OutV::Call(i as usize, a) } else { OutV::Gate(i as usize, a) }
+                    },
                 }
             },
         },
@@ -298,7 +336,7 @@ fn parse_u64_exec(s: &[u8]) -> (r: Option<u64>)
     Some(acc)
 }
 
-fn bytes_eq(a: &[u8], b: &[u8]) -> (r: bool)
+pub(crate) fn bytes_eq(a: &[u8], b: &[u8]) -> (r: bool)
     ensures r == (a@ == b@),
 {
     if a.len() != b.len() {
@@ -321,7 +359,7 @@ fn bytes_eq(a: &[u8], b: &[u8]) -> (r: bool)
     true
 }
 
-fn copy(s: &[u8]) -> (r: Vec<u8>)
+pub(crate) fn copy(s: &[u8]) -> (r: Vec<u8>)
     ensures r@ == s@,
 {
     let mut r: Vec<u8> = Vec::new();
@@ -358,7 +396,7 @@ fn method_bit_exec(m: &[u8]) -> (r: u16)
     else { 0 }
 }
 
-fn seg_exec(p: &Seg, s: &Vec<u8>) -> (r: Option<Arg>)
+pub(crate) fn seg_exec(p: &Seg, s: &Vec<u8>) -> (r: Option<Arg>)
     ensures
         r is Some == seg_ok(*p, s@),
         r matches Some(a) ==> a@ == arg_of(*p, s@),
@@ -408,15 +446,58 @@ fn match_exec(pat: &Vec<Seg>, segs: &Vec<Vec<u8>>) -> (r: Option<Args>)
     Some(r)
 }
 
+fn split_target(t: &[u8]) -> (r: (&[u8], &[u8]))
+    ensures r.0@ == target_path(t@), r.1@ == target_query(t@),
+{
+    let mut i: usize = 0;
+    while i < t.len()
+        invariant i <= t@.len(), find(t@, 0x3f, 0) == find(t@, 0x3f, i as int),
+        decreases t@.len() - i,
+    {
+        if t[i] == 0x3f {
+            return (slice_subrange(t, 0, i), slice_subrange(t, i + 1, t.len()));
+        }
+        i += 1;
+    }
+    (t, slice_subrange(t, 0, 0))
+}
+
+/// Exactly [`input_spec`].
+fn input(r: &Route, q: &[u8], b: &[u8]) -> (x: Option<Vec<Arg>>)
+    ensures
+        x is Some == input_spec(*r, q@, b@) is Some,
+        x matches Some(v) ==> v@.map_values(|a: Arg| a@) == input_spec(*r, q@, b@).unwrap(),
+{
+    let mut qa = match fields(&query_pairs_exec(q), &r.query, false) {
+        None => return None,
+        Some(v) => v,
+    };
+    if r.body.len() == 0 {
+        return Some(qa);
+    }
+    let ps = match json_pairs_exec(b) {
+        None => return None,
+        Some(ps) => ps,
+    };
+    let mut ba = match fields(&ps, &r.body, true) {
+        None => return None,
+        Some(v) => v,
+    };
+    let ghost (q0, b0) = (qa@, ba@);
+    qa.append(&mut ba);
+    assert(qa@.map_values(|a: Arg| a@) =~= q0.map_values(|a: Arg| a@) + b0.map_values(|a: Arg| a@));
+    Some(qa)
+}
+
 /// Exactly [`dispatch_spec`], where `allow(i, p, a)` is route `i`'s access
 /// rule: plain Rust, verified or not. On `Gate(i, a)` the result is
 /// `Call(i, a)` iff `allow` returned `true` on exactly `(i, p, a)`, else 403.
 pub fn dispatch<F: Fn(usize, &Principal, &Args) -> bool>(
-    t: &Vec<Route>, m: &[u8], path: &[u8], who: Option<&Principal>, allow: F,
+    t: &Vec<Route>, m: &[u8], target: &[u8], body: &[u8], who: Option<&Principal>, allow: F,
 ) -> (r: Outcome)
     requires forall|i: usize, p: &Principal, a: &Args| #[trigger] allow.requires((i, p, a)),
     ensures
-        match dispatch_spec(t@, m@, path@, who is Some) {
+        match dispatch_spec(t@, m@, target@, body@, who is Some) {
             OutV::Gate(i, a) => match r {
                 Outcome::Call(j, x) => j == i && x@ == a && allow.ensures((i, who.unwrap(), &x), true),
                 Outcome::Status(c) => c == 403 && exists|x: Args| x@ == a && #[trigger] allow.ensures((i, who.unwrap(), &x), false),
@@ -424,6 +505,7 @@ pub fn dispatch<F: Fn(usize, &Principal, &Args) -> bool>(
             s => r@ == s,
         },
 {
+    let (path, query) = split_target(target);
     let segs = match resolve_exec(path) {
         None => return Outcome::Status(400),
         Some((v, _)) => v,
@@ -434,6 +516,8 @@ pub fn dispatch<F: Fn(usize, &Principal, &Args) -> bool>(
     let mut i: usize = 0;
     while i < t.len()
         invariant
+            path@ == target_path(target@),
+            query@ == target_query(target@),
             resolve(path@) == Some(sv),
             sv == views(segs@),
             bit == method_bit(m@),
@@ -448,13 +532,20 @@ pub fn dispatch<F: Fn(usize, &Principal, &Args) -> bool>(
             Some(a) => {
                 if r.methods & bit != 0 {
                     assert(first_hit(t@, sv, bit, i as int) == Some(i as int));
+                    if !r.public && who.is_none() {
+                        return Outcome::Status(401);
+                    }
+                    let mut a = a;
+                    match input(r, query, body) {
+                        None => return Outcome::Status(400),
+                        Some(mut x) => a.v.append(&mut x),
+                    }
+                    assert(a@ =~= args_of(r.pattern@, sv) + input_spec(*r, query@, body@).unwrap());
                     if r.public {
                         return Outcome::Call(i, a);
                     }
-                    return match who {
-                        None => Outcome::Status(401),
-                        Some(p) => if allow(i, p, &a) { Outcome::Call(i, a) } else { Outcome::Status(403) },
-                    };
+                    let p = who.unwrap();
+                    return if allow(i, p, &a) { Outcome::Call(i, a) } else { Outcome::Status(403) };
                 }
                 seen = true;
             },

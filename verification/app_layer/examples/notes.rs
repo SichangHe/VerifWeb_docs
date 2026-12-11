@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use verilith_app::app::{App, AppRoute};
+use verilith_app::fields::Field as In;
 use verilith_app::dispatch::{Args, Principal, Seg, Session, GET, POST};
 use verilith_server::{serve, Config, Field};
 
@@ -31,6 +32,8 @@ fn main() {
         AppRoute {
             methods: GET,
             pattern: vec![lit("health")],
+            query: vec![],
+            body: vec![],
             rule: None,
             handler: Box::new(move |_, _, _, res| {
                 let _ = res.send(200, &text, b"ok\n");
@@ -39,6 +42,8 @@ fn main() {
         AppRoute {
             methods: GET,
             pattern: notes_path(),
+            query: vec![],
+            body: vec![],
             rule: Some(owner_or_admin),
             handler: Box::new(move |args, _, _, res| {
                 let id = args.u64_at(1).unwrap();
@@ -49,12 +54,14 @@ fn main() {
         AppRoute {
             methods: POST,
             pattern: notes_path(),
+            query: vec![],
+            body: vec![In { name: b"text".to_vec(), ty: Seg::Str }],
             rule: Some(owner),
-            handler: Box::new(move |args, _, req, res| {
+            handler: Box::new(move |args, _, _, res| {
                 let id = args.u64_at(1).unwrap();
                 let mut m = n2.lock().unwrap();
                 let v = m.entry(id).or_default();
-                v.extend_from_slice(req.body);
+                v.extend_from_slice(args.str_at(3).unwrap());
                 v.push(b'\n');
                 let _ = res.send(201, &text, b"saved\n");
             }),

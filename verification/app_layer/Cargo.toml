@@ -12,6 +12,8 @@ verify = true
 [dependencies]
 verilith-server = "=0.1.0"
 verilith-text = "=0.1.0"
+verilith-json = "=0.1.0"
+verilith-url = "=0.1.0"
 vstd = "=0.0.0-2026-11-22-0344"
 
 [[example]]

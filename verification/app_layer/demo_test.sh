@@ -17,10 +17,14 @@ t 405 DELETE /health
 t 404 GET /nope
 t 404 GET /users/x/notes
 t 401 GET /users/1/notes
-t 201 POST /users/1/notes "${A[@]}" -d hi
+t 201 POST /users/1/notes "${A[@]}" -d '{"text":"hi"}'
 t 200 GET /users/1/notes "${A[@]}"
+t 400 POST /users/1/notes "${A[@]}" -d hi
+t 400 POST /users/1/notes "${A[@]}" -d '{"text":1}'
+t 400 POST /users/1/notes "${A[@]}" -d '{"text":"a","text":"b"}'
+t 401 POST /users/1/notes -d hi
 t 200 GET /users/1/notes "${R[@]}"
-t 403 POST /users/1/notes "${R[@]}" -d x
+t 403 POST /users/1/notes "${R[@]}" -d '{"text":"x"}'
 t 403 GET /users/2/notes "${A[@]}"
 t 200 GET /users/2/../1/notes "${A[@]}"
 t 403 GET /users/1/../2/notes "${A[@]}"

@@ -80,8 +80,10 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 name = "verilith-app"
 version = "0.1.0"
 dependencies = [
+ "verilith-json",
  "verilith-server",
  "verilith-text",
+ "verilith-url",
  "vstd",
 ]
 
@@ -135,6 +137,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "verilith-json"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32e72335a07c49bc96b2f964d6bee1426c1364efee01a02aa364a71ac76af18c"
+dependencies = [
+ "verilith-core",
+ "verilith-simd",
+ "vstd",
+ "zmij",
+]
+
+[[package]]
 name = "verilith-server"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -166,6 +180,18 @@ checksum = "eedc0e13595562257d4062d467d48878d0afc29889738ce09161b4d1b88dc9ab"
 dependencies = [
  "verilith-core",
  "verilith-simd",
+ "vstd",
+]
+
+[[package]]
+name = "verilith-url"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4b74f50aceb5b8ff570af4bb922701cf09b193d0166e753ca57d86c9c1489a64"
+dependencies = [
+ "verilith-core",
+ "verilith-simd",
+ "verilith-text",
  "vstd",
 ]
 
@@ -233,3 +259,9 @@ dependencies = [
  "verus_builtin_macros",
  "verus_state_machines_macros",
 ]
+
+[[package]]
+name = "zmij"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
