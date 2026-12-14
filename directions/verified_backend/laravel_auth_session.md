@@ -78,3 +78,32 @@ NOT read: `auth/mod.rs` beyond 687/766-793 (Registry, `guard()`, `find`), `auth/
 
 ### Summary
 No bypass or fixation bug found in the code read. Gaps are assumptions the proofs must make explicit: (a) `acting_as` is test-only; (b) `without()` is TypeId-exact and order-dependent; (c) `optional` and `ServeAssets` and 404/405 are outside "handler"; (d) the Store backend only (cookie driver keeps old ids); (e) auth state only enters the session through `start_session`.
+
+## Verus proof: auth-before-handler
+(authored by agents unless marked 🧑)
+
+Crate: `laravel_verus/` (git repo, `auth_gate.rs`, `pipeline.rs`). Verus via `verus FILE.rs` (needs rustup on PATH).
+
+**Verification output.** `auth_gate.rs`: 8 verified, 0 errors. `pipeline.rs --triggers-mode silent`: 17 verified, 0 errors.
+
+**Proven.**
+- (a) `auth_step(acting, found, session, optional)` (extracted from `AuthenticateVia::handle`) with `next_called(step, check)`: `next_called ==> acting || optional || found || (session && check)`; with `acting=false, optional=false`: `found || (session && check)`; non-session, non-optional, no user never passes.
+- (b) Over `Entry{ids:[Id;2]}`: `retain_not_has` (= `remove`), `retain_not_excluded` (= `without`), `route_without` (= `without_middleware`: removes then pushes to `excluded`), `route_middleware` (append), `compile_list` (= `group.without(excluded) ++ route.middleware`). `auth_in_list_iff`: auth id A is in the final list iff (a group entry has A and no id of it is excluded) or the route middleware has A. `readd_after_without`: without then middleware(A) keeps A. Without-after-add removes it from route list but group copy is excluded.
+
+**Trusted / axiomatized.**
+- `TypeId` modelled as `u64`, assumed injective.
+- Vec::retain / iter().any / contains are replaced in Verus by loops with the same behaviour (equivalence is reviewed, not machine-checked). Ordering inside retain output is not stated (membership only).
+- `compile_list` ignores the precognitive prepend and the web/api group choice; Entry has only `ids`.
+- Async boundary: `Erased::call` (`pipeline.rs:229-238`: `Ok` calls `next`, `Err` does not) and layer order (`:717-719`) are NOT modelled; `Authenticate` (non-Via) not covered; `Auth::check()` result and `authenticate()` result are inputs.
+- `acting_as` is test-only; `excluded` filters only the group; ServeAssets/404/405 are not handlers (as stated in A above).
+- The edited real code was NOT compiled: `cargo check -p laravel-rust-http --offline` failed on dependency resolution (`redis` not in the offline index). Edits are small and were checked by reading only.
+
+**How the real code calls the extracted functions** (`crates/http/src/`).
+- `auth/middleware.rs`: new private `enum Step` and `fn auth_step` (identical logic to the Verus copy). `AuthenticateVia::handle` computes `acting_as`, awaits `authenticate` only if not acting, then `match (auth_step(..), found)` with one arm per original branch; `Ok(next.run(request).await)` is reached only through arms that did not return `Err`: Skip, User, Session (after `need_check` check), Guest.
+- `http/middleware/pipeline.rs`: `remove` calls `entry_has(&entry.ids, TypeId::of::<M>())`; `without` calls `entry_excluded(&entry.ids, excluded)`. Bodies are the original expressions.
+- Unchanged: `Route::without_middleware`, `Route::middleware`, `group_middleware`, `compile_route` (their code already equals the Verus model).
+
+**Edits to original code and why.**
+1. `auth_step` + `Step` added: pure decision for Verus.
+2. `handle`: original nested `match self.authenticate()` with guards `None if self.session`, `None if self.optional` rewritten as a `match` on `Step`; the `acting_as` `if` became a `let`. Behaviour kept: `authenticate` is not called when acting; `Auth::check` is called only in the session, non-optional case (lazy, `need_check`). Extra arm `(Step::User, None)` is unreachable (`found` implies `Some`) and returns the unauthenticated error.
+3. `entry_has`, `entry_excluded` free fns: so the closures in `remove`/`without` call named pure predicates.
