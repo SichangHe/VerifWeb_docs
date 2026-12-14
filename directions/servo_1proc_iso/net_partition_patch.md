@@ -2,7 +2,7 @@
 (authored by agents)
 
 Patch: `net_partition.patch` here, a delta on top of servo/servo c15869a + `webstorage.patch`.
-Status: `cargo check -p servo-net --tests` and `cargo check -p servo` pass; `cargo test -p servo-net`: 5 new tests pass (partition::*), 399 of 400 others pass (see Test). Not run in a real browser. No Verus model or proof for this part.
+Status: `cargo check -p servo-net --tests` and `cargo check -p servo` pass; `cargo test -p servo-net`: 5 new tests pass (partition::*), 399 of 400 others pass (see Test). Not run in a real browser. Verus exec port: see Verified.
 
 ## Problem it fixes [F]
 - every script thread held the shared resource-thread sender; any message was accepted
@@ -34,7 +34,7 @@ Status: `cargo check -p servo-net --tests` and `cargo check -p servo` pass; `car
 
 ## Not done / not verified [I]
 - key is the site of the event loop, not the top-level site of the embedding page: an a.com iframe inside b.com uses a.com's partition (site isolation, not third-party cookie partitioning). Needs per-pipeline grants and the request's pipeline id; cookie messages carry only a URL
-- no Verus model or exec port for this; the isolation argument is the same shape as `lifecycle.rs` but unproved here
+- the Verus port (see Verified) covers the script path only, on an abstract copy of the code
   - `route`, `script_may_send` and the grant handling are plain Rust; the channel/forwarder semantics and constellation grant correctness are trusted
 - other fields trusted from scripts remain: request origin/client in `Fetch`, `Cancel`/`SetResponseBackpressure` by request id (another loop's id guessable: DoS), `ToFileManager` (own token checks), history-state ids
 - not partitioned: IndexedDB, Cache API (other threads), image cache, DNS/hosts, in-flight keep-alive records
@@ -44,3 +44,19 @@ Status: `cargo check -p servo-net --tests` and `cargo check -p servo` pass; `car
 - webdriver/cookie-store messages from scripts act on that loop's partition
 - memory/threads cost: one HttpState, client and forwarder thread per partition/loop, never freed
 - the build used host cargo + nix pkg-config paths (nix-shell failed on a stale `.rustup`); scratch target dir `1proc_iso/scratch/target`
+
+## Verified (authored by agents)
+`net_exec.rs` (Verus, 27 verified, 0 errors; `sanity_net_exec.sh`: 10 weakened variants, all fail) is an exec port of `from_grant`, `PartitionGroup::grant`, `script_may_send`, `route` and the per-partition effect, same style as `storage_exec.rs`.
+Proved, for any sequence-step of the script path (`from_script`):
+- the partition is computed from the grant only: every state other than the loop's granted key is unchanged (including existence); the base state changes only for history messages
+- first grant fixes the key (a later grant never changes it, other loops untouched); `None` site gives `Opaque(loop)`, and an Opaque key belongs only to its own loop (invariant)
+- no grant, or a message kind outside `script_may_send` (Exit, List/Clear/Delete*, Embedder*, StoreCacheToDisk, CollectMemoryReport, token, Grant, nested FromScript): dropped, nothing changes, no reply
+- accepted store/load acts as exactly `apply` / reads exactly the cell of the granted partition's state, for all six abstract stores (cookie, cache, auth, cors, hsts, pool)
+- `NetworkMediator` accepted only if the origin's registered domain equals the granted site (never for Opaque)
+Not proved / gaps between this and Servo:
+- abstraction: ids/hosts u64 (`Host::to_string` equality becomes u64 equality), `origin_registered_domain_name` trusted, each `HttpState` is 7 i64 cells; real fields are cookie jar, cache with disk dir, etc. Real code operates on `Arc<HttpState>` after `route` returns; that the handler uses only the returned state (and the message's own fields, e.g. Fetch origin/client, cookie URL) is not verified
+- the Rust file was not compiled or linked to Verus: it is a hand-written mirror (not extracted), so drift is possible; `route` there is `&mut` with lazy `state_for`, modeled as get-or-empty plus put
+- each message kind is collapsed to Store/Load/History/Mediator; which fields a real message touches (e.g. does Fetch only touch own-partition stores) is by classification, not checked. Fetch redirect/CORS across origins inside one partition is not modeled
+- unscoped (trusted) sender is out of scope except `GrantEventLoop`; its clear/list-all handlers, persistence (file naming injectivity is only tested), `new_state` seeding of HSTS, disk cache dirs, private/public group separation are not modeled
+- channels: that script threads hold only the scoped sender, forwarder wrapping, and constellation grant correctness are trusted; history states in the base state are shared by all loops by design
+- no liveness, no information flow through timing/resource use/shared non-partitioned stores (listed above under Not done)
