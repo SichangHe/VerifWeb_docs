@@ -43,3 +43,4 @@ Details: `servo_boundaries.md` (code reading, Servo commit c15869a, Dec 2026), `
   - sanity checks, each breaks the proof: reusing pipeline ids; trusting the claimed key; re-keying a live thread
   - [I] implication for Servo: isolation granularity = script thread; a thread must host only one partition, so event-loop assignment (keyed by eTLD+1 today) must match the partition key, and pipeline ids must never be reused
 - next: port to Servo's storage thread as verified exec code; needs a Servo build (CPU freeze, so via `cpu-run LOW`)
+- `verified_core.md`: decision logic (storage grants + `script_may_send`, net grants + routing) moved into Servo crate `isolation_core`; the same file is built by cargo and verified by Verus (15 verified, 0 errors); storage and net partition tests pass, `cargo check -p servo` passes
