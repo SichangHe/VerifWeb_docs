@@ -113,3 +113,13 @@ Crate: `laravel_verus/` (git repo, `auth_gate.rs`, `pipeline.rs`). Verus via `ve
 - with the extraction edits applied, `cargo check -p laravel-rust-http` compiles (1 pre-existing unused-import warning)
 - `cargo test -p laravel-rust-http --lib`: 250 passed, 0 failed
 - still open: the Verus proofs run on hand-written copies, not on the edited functions themselves; closing that needs the functions verified in place (verus! inside the crate) or a checked equivalence
+
+### Verified in place
+
+Crate `rust-framework/crates/auth_verified` (`laravel_auth_verified`), written in Verus syntax. `crates/http` depends on it and runs the same functions, so the verified source is the executed source (no copy). Plain cargo erases the specs (`verus!` macro; deps `vstd`/`verus_builtin`/`verus_builtin_macros` =0.0.0-2026-12-13-1030).
+
+- Verified: `auth_step` (+ `Step`, `auth_step_spec`), `next_called`, theorems `auth_before_next`, `strict`, `rejects_guest`; `entry_has` (= `ids.contains`), `entry_excluded` (= `ids.iter().any(excluded.contains)`), both generic over the id type, proven equal to their specs.
+- Command: `PATH=$HOME/.cargo/bin:$PATH verus --crate-type=lib src/lib.rs` in the crate. Output: `verification results:: 11 verified, 0 errors`.
+- Framework edits: `middleware.rs` drops the local `Step`/`auth_step` and imports them; `pipeline.rs` `entry_has`/`entry_excluded` delegate to the crate; two Cargo.toml lines.
+- Remaining trusted: (1) `same<T>` is `external_body` asserting exec `==` on `TypeId` equals spec equality; (2) the callers (`handle` match arms, `retain` closures) and `Erased::call`/layer order are not verified; (3) `compile_list` and the `Entry` list-level lemmas in `laravel_verus/pipeline.rs` remain on the copy; (4) Verus/rustc/vstd are trusted.
+- Build results: NOT obtained. `heavy-run 8 8 -- cargo check -p laravel-rust-http` stayed queued for hours (other jobs hold the 12G heavy.slice), so `cargo check` and `cargo test --lib` with the new dependency have not run. Not yet checked: that plain cargo accepts the `verus!` crate and that the http edits compile.
