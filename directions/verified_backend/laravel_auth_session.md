@@ -107,3 +107,9 @@ Crate: `laravel_verus/` (git repo, `auth_gate.rs`, `pipeline.rs`). Verus via `ve
 1. `auth_step` + `Step` added: pure decision for Verus.
 2. `handle`: original nested `match self.authenticate()` with guards `None if self.session`, `None if self.optional` rewritten as a `match` on `Step`; the `acting_as` `if` became a `let`. Behaviour kept: `authenticate` is not called when acting; `Auth::check` is called only in the session, non-optional case (lazy, `need_check`). Extra arm `(Step::User, None)` is unreachable (`found` implies `Some`) and returns the unauthenticated error.
 3. `entry_has`, `entry_excluded` free fns: so the closures in `remove`/`without` call named pure predicates.
+
+### Real-code check (Dec 14)
+
+- with the extraction edits applied, `cargo check -p laravel-rust-http` compiles (1 pre-existing unused-import warning)
+- `cargo test -p laravel-rust-http --lib`: 250 passed, 0 failed
+- still open: the Verus proofs run on hand-written copies, not on the edited functions themselves; closing that needs the functions verified in place (verus! inside the crate) or a checked equivalence
