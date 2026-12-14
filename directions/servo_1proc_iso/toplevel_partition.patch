@@ -1,0 +1,1365 @@
+diff -ruN a/components/constellation/constellation.rs b/components/constellation/constellation.rs
+--- a/components/constellation/constellation.rs
++++ b/components/constellation/constellation.rs
+@@ -391,6 +391,9 @@
+     /// for public browsing, and one for private browsing.
+     pub(crate) public_resource_threads: ResourceThreads,
+ 
++    /// (top-level site, frame site) granted to each pipeline's own channels; `None` = opaque.
++    partition_sites: FxHashMap<PipelineId, (Option<Host>, Option<Host>)>,
++
+     /// Channels for the constellation to send messages to the private
+     /// resource-related threads.  There are two groups of resource
+     /// threads: one for public browsing, and one for private
+@@ -742,6 +745,7 @@
+                     #[cfg(feature = "bluetooth")]
+                     bluetooth_ipc_sender: state.bluetooth_thread,
+                     public_resource_threads: state.public_resource_threads,
++                    partition_sites: Default::default(),
+                     private_resource_threads: state.private_resource_threads,
+                     public_storage_threads: state.public_storage_threads,
+                     private_storage_threads: state.private_storage_threads,
+@@ -931,6 +935,62 @@
+         }
+     }
+ 
++    /// (top-level site, frame site) of a pipeline: as granted, or for a pipeline the script
++    /// created itself (initial about:blank of an iframe), that of its parent.
++    fn pipeline_partition(&self, mut pipeline_id: PipelineId) -> (Option<Host>, Option<Host>) {
++        for _ in 0..64 {
++            if let Some(sites) = self.partition_sites.get(&pipeline_id) {
++                return sites.clone();
++            }
++            let Some(parent) = self
++                .pipelines
++                .get(&pipeline_id)
++                .and_then(|pipeline| self.browsing_contexts.get(&pipeline.browsing_context_id))
++                .and_then(|browsing_context| browsing_context.parent_pipeline_id)
++            else {
++                break;
++            };
++            pipeline_id = parent;
++        }
++        (None, None)
++    }
++
++    /// Fresh network and web storage channels for one pipeline, granted the partition
++    /// (top-level site, frame site). Messages on them are routed by this grant only.
++    fn scoped_pipeline_threads(
++        &mut self,
++        pipeline_id: PipelineId,
++        is_private: bool,
++        webviews: &[WebViewId],
++        top_site: Option<Host>,
++        site: Option<Host>,
++    ) -> (ResourceThreads, StorageThreads) {
++        self.partition_sites
++            .insert(pipeline_id, (top_site.clone(), site.clone()));
++        let scope = ScriptEventLoopId::new();
++        let (resource_threads, storage_threads) = if is_private {
++            (&self.private_resource_threads, &self.private_storage_threads)
++        } else {
++            (&self.public_resource_threads, &self.public_storage_threads)
++        };
++        resource_threads.grant_partition(scope, top_site.clone(), site.clone());
++        for webview in webviews {
++            let grant = WebStorageThreadMsg::Grant {
++                event_loop: scope,
++                webview: *webview,
++                top_site: top_site.clone(),
++                site: site.clone(),
++            };
++            if let Err(error) = GenericSend::send(storage_threads, grant) {
++                warn!("Failed to grant web storage access: {error:?}");
++            }
++        }
++        (
++            resource_threads.scoped_to(scope),
++            storage_threads.scoped_to(scope),
++        )
++    }
++
+     /// Tell web storage that `event_loop` hosts `webview` and serves `site`.
+     fn grant_web_storage(&self, event_loop: &EventLoop, webview: WebViewId, site: Option<Host>) {
+         let storage_threads = if event_loop.is_private() {
+@@ -941,6 +1001,7 @@
+         let grant = WebStorageThreadMsg::Grant {
+             event_loop: event_loop.id(),
+             webview,
++            top_site: site.clone(),
+             site,
+         };
+         if let Err(error) = GenericSend::send(storage_threads, grant) {
+@@ -1078,16 +1139,37 @@
+             Ok(event_loop) => event_loop,
+             Err(error) => return self.handle_send_error(new_pipeline_id, error),
+         };
++        // The event loop's own channels serve no site: everything a document sends goes
++        // through its pipeline's channels below. (The loop's storage grant only names the
++        // webview, for session storage cloning.)
++        self.grant_net_partition(&event_loop, None);
++        self.grant_web_storage(&event_loop, webview_id, None);
++        // Partition of the new pipeline: (site of the top-level document, own site).
+         let site = if load_data
+             .creation_sandboxing_flag_set
+             .contains(SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG)
+         {
+             None
++        } else if load_data.url.as_str() == "about:blank" || load_data.url.as_str() == "about:srcdoc"
++        {
++            // Same origin as the creator, so same site (as in event loop selection).
++            parent_pipeline_id
++                .or(load_data.creator_pipeline_id)
++                .and_then(|creator| self.pipeline_partition(creator).1)
+         } else {
+             registered_domain_name(&load_data.url)
+         };
+-        self.grant_net_partition(&event_loop, site.clone());
+-        self.grant_web_storage(&event_loop, webview_id, site);
++        let top_site = match parent_pipeline_id {
++            None => site.clone(),
++            Some(parent) => self.pipeline_partition(parent).0,
++        };
++        let (resource_threads, storage_threads) = self.scoped_pipeline_threads(
++            new_pipeline_id,
++            is_private,
++            &[webview_id],
++            top_site,
++            site,
++        );
+ 
+         let user_content_manager_id = self
+             .webviews
+@@ -1105,6 +1187,8 @@
+             user_content_manager_id,
+             target_snapshot_params,
+             frame_name: name,
++            resource_threads,
++            storage_threads,
+         };
+         let pipeline = match Pipeline::spawn(new_pipeline_info, event_loop, self, webview_hidden) {
+             Ok(pipeline) => pipeline,
+@@ -3347,6 +3431,7 @@
+         }
+         self.remove_worker_animation_frame_providers_for_pipeline(pipeline_id);
+ 
++        self.partition_sites.remove(&pipeline_id);
+         let Some(pipeline) = self.pipelines.remove(&pipeline_id) else {
+             return;
+         };
+@@ -4147,10 +4232,21 @@
+         );
+         self.grant_net_partition(&script_sender, None);
+         self.grant_web_storage(&script_sender, new_webview_id, None);
++        // The new top-level about:blank document has its opener's origin, so its site.
++        let site = self.pipeline_partition(opener_pipeline_id).1;
++        let (resource_threads, storage_threads) = self.scoped_pipeline_threads(
++            new_pipeline_id,
++            script_sender.is_private(),
++            &[opener_webview_id, new_webview_id],
++            site.clone(),
++            site,
++        );
+         let _ = response_sender.send(Some(AuxiliaryWebViewCreationResponse {
+             new_webview_id,
+             new_pipeline_id,
+             user_content_manager_id,
++            resource_threads,
++            storage_threads,
+         }));
+ 
+         assert!(!self.pipelines.contains_key(&new_pipeline_id));
+diff -ruN a/components/net/partition.rs b/components/net/partition.rs
+--- a/components/net/partition.rs
++++ b/components/net/partition.rs
+@@ -38,12 +38,21 @@
+ /// (public and private each have their own group, fed by their own channel).
+ pub type PartitionKey = isolation_core::PartitionKey<Host, ScriptEventLoopId>;
+ 
+-/// File-name-safe injective encoding of a site key (alphanumerics, `-`, `.` kept; everything
+-/// else `_XX`); `None` for opaque keys, which are never persisted.
++/// File-name-safe injective encoding of a site key: `<frame>` for a first-party key
++/// (top == frame, same name as before top-level partitioning), `<top>+<frame>` otherwise; each
++/// part keeps alphanumerics, `-`, `.` and escapes everything else as `_XX` (so `+` only
++/// separates). `None` for opaque keys, which are never persisted.
+ pub fn file_stem(key: &PartitionKey) -> Option<String> {
+-    let PartitionKey::Site(site) = key else {
++    let PartitionKey::Site(top, site) = key else {
+         return None;
+     };
++    if top == site {
++        return Some(site_stem(site));
++    }
++    Some(format!("{}+{}", site_stem(top), site_stem(site)))
++}
++
++fn site_stem(site: &Host) -> String {
+     let site = site.to_string();
+     let mut out = String::with_capacity(site.len());
+     for byte in site.bytes() {
+@@ -57,7 +66,7 @@
+     if out.is_empty() || out.starts_with('.') {
+         out.insert(0, '_');
+     }
+-    Some(out)
++    out
+ }
+ 
+ /// Reduce a script's message to what routing needs. The routing decision itself is
+@@ -150,9 +159,14 @@
+         }
+     }
+ 
+-    /// First grant for a loop fixes its partition.
+-    pub fn grant(&mut self, event_loop: ScriptEventLoopId, site: Option<Host>) {
+-        self.grants.grant(event_loop, site);
++    /// First grant for a scope fixes its partition (top-level site, frame site).
++    pub fn grant(
++        &mut self,
++        event_loop: ScriptEventLoopId,
++        top_site: Option<Host>,
++        site: Option<Host>,
++    ) {
++        self.grants.grant(event_loop, top_site, site);
+     }
+ 
+     pub fn partition_of(&self, event_loop: ScriptEventLoopId) -> Option<&PartitionKey> {
+@@ -243,8 +257,12 @@
+     /// caller should still process it on the base state.
+     pub fn trusted(&mut self, msg: CoreResourceMsg) -> Option<CoreResourceMsg> {
+         match &msg {
+-            CoreResourceMsg::GrantEventLoop { event_loop, site } => {
+-                self.grant(*event_loop, site.clone());
++            CoreResourceMsg::GrantEventLoop {
++                event_loop,
++                top_site,
++                site,
++            } => {
++                self.grant(*event_loop, top_site.clone(), site.clone());
+                 return None;
+             },
+             CoreResourceMsg::ClearCache(_) => {
+diff -ruN a/components/net/tests/partition.rs b/components/net/tests/partition.rs
+--- a/components/net/tests/partition.rs
++++ b/components/net/tests/partition.rs
+@@ -165,6 +165,7 @@
+     )));
+     assert!(!script_may_send(&CoreResourceMsg::GrantEventLoop {
+         event_loop: ScriptEventLoopId::new(),
++        top_site: None,
+         site: None
+     }));
+     assert!(script_may_send(&CoreResourceMsg::Cancel(vec![])));
+@@ -172,7 +173,14 @@
+ 
+ #[test]
+ fn file_stem_is_injective_and_safe() {
+-    let stem = |s: &str| file_stem(&PartitionKey::Site(Host::Domain(s.to_owned()))).unwrap();
++    let h = |s: &str| Host::Domain(s.to_owned());
++    let stem = |s: &str| file_stem(&PartitionKey::Site(h(s), h(s))).unwrap();
++    let stem2 = |t: &str, s: &str| file_stem(&PartitionKey::Site(h(t), h(s))).unwrap();
++    // first-party keeps the pre-top-level name; third-party keys are distinct
++    assert_eq!(stem2("b.com", "a.com"), "b.com+a.com");
++    assert_ne!(stem2("b.com", "a.com"), stem2("a.com", "b.com"));
++    assert_ne!(stem2("b+c", "a"), stem2("b", "c+a"));
++    assert_ne!(stem("b.com+a.com"), stem2("b.com", "a.com"));
+     assert_eq!(stem("example.com"), "example.com");
+     assert_ne!(stem("a_b"), stem("a/b"));
+     assert!(!stem("../x").contains('/'));
+@@ -239,3 +247,57 @@
+     assert_eq!(hits.load(Ordering::SeqCst), 3);
+ }
+ 
++/// An a.com iframe under b.com and under c.com and an a.com tab: three cookie jars and
++/// three HTTP caches, whatever the request says. Two a.com frames under b.com share.
++#[test]
++fn iframe_in_two_top_level_sites_is_partitioned() {
++    let hits = Arc::new(AtomicUsize::new(0));
++    let counter = hits.clone();
++    let (_server, cache_url) = make_server(move |_, res| {
++        counter.fetch_add(1, Ordering::SeqCst);
++        res.headers_mut().insert(
++            header::CACHE_CONTROL,
++            header::HeaderValue::from_static("max-age=1000"),
++        );
++        *res.body_mut() = make_body(b"cached".to_vec());
++    });
++    let dir = TempDir::new().unwrap();
++    let base = start(&dir);
++    let scope = |top: &str, frame: &str| {
++        let scope = ScriptEventLoopId::new();
++        base.grant_partition(scope, host(top), host(frame));
++        base.scoped_to(scope)
++    };
++    let tab_a = scope("a.test", "a.test");
++    let a_in_b = scope("b.test", "a.test");
++    let a_in_b2 = scope("b.test", "a.test");
++    let a_in_c = scope("c.test", "a.test");
++    let opaque_top = {
++        let scope = ScriptEventLoopId::new();
++        base.grant_partition(scope, None, host("a.test"));
++        base.scoped_to(scope)
++    };
++    let url = ServoUrl::parse("http://a.test/").unwrap();
++
++    set(&tab_a, &url, "k=tab");
++    set(&a_in_b, &url, "k=in_b");
++    assert_eq!(get(&tab_a, &url), Some(Some("k=tab".to_owned())));
++    assert_eq!(get(&a_in_b, &url), Some(Some("k=in_b".to_owned())));
++    assert_eq!(get(&a_in_b2, &url), Some(Some("k=in_b".to_owned())));
++    assert_eq!(get(&a_in_c, &url), Some(None));
++    assert_eq!(get(&opaque_top, &url), Some(None));
++    set(&opaque_top, &url, "k=opaque");
++    assert_eq!(get(&a_in_c, &url), Some(None));
++    assert_eq!(get(&tab_a, &url), Some(Some("k=tab".to_owned())));
++
++    fetch_to_end(&tab_a, &cache_url);
++    assert_eq!(hits.load(Ordering::SeqCst), 1);
++    fetch_to_end(&a_in_b, &cache_url);
++    assert_eq!(hits.load(Ordering::SeqCst), 2);
++    fetch_to_end(&a_in_b2, &cache_url);
++    assert_eq!(hits.load(Ordering::SeqCst), 2, "same (top, frame) sites share the cache");
++    fetch_to_end(&a_in_c, &cache_url);
++    assert_eq!(hits.load(Ordering::SeqCst), 3);
++    fetch_to_end(&tab_a, &cache_url);
++    assert_eq!(hits.load(Ordering::SeqCst), 3);
++}
+diff -ruN a/components/script/dom/window/windowproxy.rs b/components/script/dom/window/windowproxy.rs
+--- a/components/script/dom/window/windowproxy.rs
++++ b/components/script/dom/window/windowproxy.rs
+@@ -92,7 +92,7 @@
+ use crate::dom::globalscope::GlobalScope;
+ use crate::dom::node::node::NodeTraits;
+ use crate::dom::window::Window;
+-use crate::event_loop::script_thread::ScriptThread;
++use crate::event_loop::script_thread::{ScriptThread, with_script_thread};
+ use crate::event_loop::script_window_proxies::ScriptWindowProxies;
+ use crate::navigation::navigate;
+ 
+@@ -374,6 +374,15 @@
+         window.send_to_constellation(constellation_msg);
+ 
+         let response = response_receiver.recv().unwrap()?;
++        with_script_thread(|script_thread| {
++            script_thread.set_pipeline_threads(
++                response.new_pipeline_id,
++                (
++                    response.resource_threads.clone(),
++                    response.storage_threads.clone(),
++                ),
++            )
++        });
+         let new_browsing_context_id = BrowsingContextId::from(response.new_webview_id);
+         let webview_state = WebViewState {
+             id: response.new_webview_id,
+diff -ruN a/components/script/event_loop/script_thread.rs b/components/script/event_loop/script_thread.rs
+--- a/components/script/event_loop/script_thread.rs
++++ b/components/script/event_loop/script_thread.rs
+@@ -330,6 +330,11 @@
+     #[no_trace]
+     storage_threads: StorageThreads,
+ 
++    /// Each pipeline's own network and web storage channels, from the constellation (see
++    /// `NewPipelineInfo::resource_threads`). The loop's own channels above serve no site.
++    #[no_trace]
++    pipeline_threads: RefCell<FxHashMap<PipelineId, (ResourceThreads, StorageThreads)>>,
++
+     /// A queue of tasks to be executed in this script-thread.
+     task_queue: TaskQueue<MainThreadScriptMsg>,
+ 
+@@ -1004,6 +1009,7 @@
+                     image_cache_factory,
+                     resource_threads: state.resource_threads,
+                     storage_threads: state.storage_threads,
++                    pipeline_threads: Default::default(),
+                     task_queue,
+                     background_hang_monitor,
+                     closing,
+@@ -2881,11 +2887,49 @@
+         }
+     }
+ 
++    /// Register the channels the constellation created for a pipeline this thread creates
++    /// itself (auxiliary browsing context).
++    pub(crate) fn set_pipeline_threads(
++        &self,
++        pipeline_id: PipelineId,
++        threads: (ResourceThreads, StorageThreads),
++    ) {
++        self.pipeline_threads
++            .borrow_mut()
++            .insert(pipeline_id, threads);
++    }
++
++    /// Network and web storage channels of a pipeline: its own; for an initial about:blank
++    /// iframe document created here, its parent's (same origin, same top-level site); else
++    /// the loop's (no site: no cookies or storage).
++    fn threads_for(
++        &self,
++        pipeline_id: PipelineId,
++        parent: Option<PipelineId>,
++    ) -> (ResourceThreads, StorageThreads) {
++        let mut threads = self.pipeline_threads.borrow_mut();
++        if let Some(own) = threads.get(&pipeline_id) {
++            return own.clone();
++        }
++        if let Some(parent) = parent.and_then(|parent| threads.get(&parent).cloned()) {
++            threads.insert(pipeline_id, parent.clone());
++            return parent;
++        }
++        (self.resource_threads.clone(), self.storage_threads.clone())
++    }
++
+     pub(crate) fn spawn_pipeline(&self, cx: &mut JSContext, new_pipeline_info: NewPipelineInfo) {
+         self.profile_event(
+             ScriptThreadEventCategory::SpawnPipeline,
+             Some(new_pipeline_info.new_pipeline_id),
+             || {
++                self.pipeline_threads.borrow_mut().insert(
++                    new_pipeline_info.new_pipeline_id,
++                    (
++                        new_pipeline_info.resource_threads.clone(),
++                        new_pipeline_info.storage_threads.clone(),
++                    ),
++                );
+                 // Kick off the fetch for the new resource.
+                 let webview_state = self.shared_webview_state(&new_pipeline_info.webview_state);
+                 self.pre_page_load(cx, InProgressLoad::new(new_pipeline_info, webview_state));
+@@ -3310,6 +3354,7 @@
+         discard_browsing_context: DiscardBrowsingContext,
+     ) {
+         debug!("{pipeline_id}: Starting pipeline exit.");
++        self.pipeline_threads.borrow_mut().remove(&pipeline_id);
+ 
+         // Abort the parser, if any,
+         // to prevent any further incoming networking messages from being handled.
+@@ -3692,7 +3737,8 @@
+         });
+ 
+         let loader = DocumentLoader::new_with_threads(
+-            self.resource_threads.clone(),
++            self.threads_for(incomplete.pipeline_id, incomplete.parent_info)
++                .0,
+             Some(final_url.clone()),
+         );
+ 
+@@ -4194,13 +4240,15 @@
+             .push((incomplete.pipeline_id, context));
+ 
+         let request_builder = incomplete.request_builder();
++        let (resource_threads, _) =
++            self.threads_for(incomplete.pipeline_id, incomplete.parent_info);
+         incomplete.controller = FetchController::new(
+             request_builder.id,
+             false,
+-            self.resource_threads.core_thread.clone(),
++            resource_threads.core_thread.clone(),
+         );
+         NavigationListener::new(request_builder, self.senders.self_sender.clone())
+-            .initiate_fetch(&self.resource_threads.core_thread, None);
++            .initiate_fetch(&resource_threads.core_thread, None);
+         self.incomplete_loads.borrow_mut().push(incomplete);
+     }
+ 
+@@ -4387,13 +4435,15 @@
+                 .unwrap_or(200),
+         });
+ 
++        let (resource_threads, _) =
++            self.threads_for(incomplete_load.pipeline_id, incomplete_load.parent_info);
+         incomplete_load.controller = FetchController::new(
+             request_builder.id,
+             false,
+-            self.resource_threads.core_thread.clone(),
++            resource_threads.core_thread.clone(),
+         );
+         NavigationListener::new(request_builder, self.senders.self_sender.clone())
+-            .initiate_fetch(&self.resource_threads.core_thread, response_init);
++            .initiate_fetch(&resource_threads.core_thread, response_init);
+     }
+ 
+     /// Synchronously fetch a page with fixed content. Stores the `InProgressLoad`
+@@ -4847,6 +4897,8 @@
+     ) -> DomRoot<Window> {
+         let webview_state = self.shared_webview_state(webview_state);
+         let webview_id = webview_state.id;
++        let (resource_threads, storage_threads) =
++            self.threads_for(new_pipeline_id, parent_info_at_creation);
+         let window = Window::new(
+             cx,
+             webview_state,
+@@ -4854,8 +4906,8 @@
+             self.senders.self_sender.clone(),
+             self.layout_factory.create(layout_config),
+             self.senders.image_cache_sender.clone(),
+-            self.resource_threads.clone(),
+-            self.storage_threads.clone(),
++            resource_threads,
++            storage_threads,
+             #[cfg(feature = "bluetooth")]
+             self.senders.bluetooth_sender.clone(),
+             self.senders.memory_profiler_sender.clone(),
+diff -ruN a/components/shared/constellation/from_script_message.rs b/components/shared/constellation/from_script_message.rs
+--- a/components/shared/constellation/from_script_message.rs
++++ b/components/shared/constellation/from_script_message.rs
+@@ -516,6 +516,9 @@
+     pub new_pipeline_id: PipelineId,
+     /// The [`UserContentManagerId`] for this new auxiliary browsing context.
+     pub user_content_manager_id: Option<UserContentManagerId>,
++    /// Network and web storage channels of the new pipeline (its own partition).
++    pub resource_threads: ResourceThreads,
++    pub storage_threads: StorageThreads,
+ }
+ 
+ /// Specifies the information required to load an iframe.
+diff -ruN a/components/shared/isolation_core/lib.rs b/components/shared/isolation_core/lib.rs
+--- a/components/shared/isolation_core/lib.rs
++++ b/components/shared/isolation_core/lib.rs
+@@ -59,8 +59,11 @@
+ // ---------------------------------------------------------------------------------------------
+ // Web storage
+ 
+-/// Partition of one script event loop: the site it serves and the webviews it hosts.
++/// Partition of one scope (one pipeline's channel, or an event loop's own channel): the
++/// top-level site of its frame tree, the site of the frame, and the webviews it may name.
++/// `None` sites are opaque (sandboxed, or not a frame): no data access.
+ pub struct StorageGrant<W, S> {
++    pub top: Option<S>,
+     pub site: Option<S>,
+     pub webviews: HashSet<W>,
+ }
+@@ -83,7 +86,18 @@
+ }
+ 
+ pub open spec fn storage_allows<W, S>(g: StorageGrant<W, S>, webview: W, claimed: Option<S>) -> bool {
+-    g.webviews@.contains(webview) && g.site is Some && claimed == g.site
++    g.webviews@.contains(webview) && g.top is Some && g.site is Some && claimed == g.site
++}
++
++/// Top-level part of the storage key the handler uses: `None` for first-party
++/// (top == frame site: the unpartitioned key, as before), else `Some(top)`.
++pub open spec fn canon_top<S>(top: S, site: S) -> Option<S> {
++    if top == site { None } else { Some(top) }
++}
++
++/// The storage partition of a granted loop: (top-level key part, frame site).
++pub open spec fn storage_partition<W, S>(g: StorageGrant<W, S>) -> (Option<S>, Option<S>) {
++    (canon_top(g.top.unwrap(), g.site.unwrap()), g.site)
+ }
+ 
+ pub open spec fn storage_may_send_spec<L, W, S>(
+@@ -118,32 +132,54 @@
+         let Some(g) = self.grants.get(&el) else { return false };
+         match req {
+             StorageRequest::Data { webview, claimed_site } =>
+-                g.webviews.contains(webview) && g.site.is_some() && same_site(claimed_site, &g.site),
++                g.webviews.contains(webview) && g.top.is_some() && g.site.is_some()
++                    && same_site(claimed_site, &g.site),
+             StorageRequest::Clone { src, dest, dest_has_session_data } =>
+                 g.webviews.contains(src) && g.webviews.contains(dest) && !*dest_has_session_data,
+             StorageRequest::Other => false,
+         }
+     }
+ 
+-    /// Constellation's `Grant { event_loop, webview, site }`: first site wins, webviews add up.
+-    pub fn grant(&mut self, el: L, webview: W, site: Option<S>)
++    /// Top-level part of the key for an accepted data request of `el` (see [`canon_top`]):
++    /// taken from the grant, never from the message.
++    pub fn partition_top(&self, el: L) -> (r: Option<&S>)
++        requires lawful::<L, W, S>(), self.wf(),
++            self.view().contains_key(el), self.view()[el].top is Some, self.view()[el].site is Some,
++        ensures
++            (match r { Some(t) => Some(*t), None => None })
++                == storage_partition(self.view()[el]).0,
++    {
++        proof { reveal(obeys_concrete_eq); }
++        let g = self.grants.get(&el).unwrap();
++        let (Some(top), Some(site)) = (&g.top, &g.site) else { return None };
++        if top.eq(site) { None } else { Some(top) }
++    }
++
++    /// Constellation's `Grant { event_loop, webview, top, site }`: the first grant with a
++    /// site fixes (top, site) together; webviews add up.
++    pub fn grant(&mut self, el: L, webview: W, top: Option<S>, site: Option<S>)
+         requires lawful::<L, W, S>(), old(self).wf(),
+         ensures
+             final(self).wf(),
+             final(self).view().contains_key(el),
+             final(self).view()[el].site == (if old(self).view().contains_key(el)
+                 && old(self).view()[el].site is Some { old(self).view()[el].site } else { site }),
++            final(self).view()[el].top == (if old(self).view().contains_key(el)
++                && old(self).view()[el].site is Some { old(self).view()[el].top } else { top }),
+             final(self).view()[el].webviews@ == (if old(self).view().contains_key(el)
+                 { old(self).view()[el].webviews@ } else { Set::empty() }).insert(webview),
+             forall|o: L| o != el ==> (#[trigger] final(self).view().contains_key(o)) == old(self).view().contains_key(o)
+                 && (old(self).view().contains_key(o) ==> final(self).view()[o] == old(self).view()[o]),
+     {
+-        let (new_site, mut views) = match self.grants.remove(&el) {
+-            Some(g) => (match g.site { Some(s) => Some(s), None => site }, g.webviews),
+-            None => (site, HashSet::new()),
++        let (new_top, new_site, mut views) = match self.grants.remove(&el) {
++            Some(g) => match g.site {
++                Some(s) => (g.top, Some(s), g.webviews),
++                None => (top, site, g.webviews),
++            },
++            None => (top, site, HashSet::new()),
+         };
+         views.insert(webview);
+-        self.grants.insert(el, StorageGrant { site: new_site, webviews: views });
++        self.grants.insert(el, StorageGrant { top: new_top, site: new_site, webviews: views });
+     }
+ }
+ 
+@@ -152,20 +188,34 @@
+     if grants.contains_key(el) { grants[el].site } else { None }
+ }
+ 
+-/// An accepted data request is for the loop's own granted site, never another one: so the
+-/// handler, which keys by the claimed origin, writes `store.insert(grant site, v)` and reads
+-/// `store[grant site]`, and every other site's entry is unchanged (lifecycle.rs Send step).
+-pub proof fn lemma_storage_data_stays_in_partition<L, W, S, V>(
+-    grants: Map<L, StorageGrant<W, S>>, el: L, webview: W, claimed: Option<S>,
+-    store: Map<S, V>, v: V)
+-    requires storage_may_send_spec(grants, el, StorageRequest::Data { webview, claimed_site: claimed }),
++/// An accepted data request is for the scope's own granted (top, site), never another one.
++/// The handler keys an entry by `(partition_top, origin)` (`O` = origin, `site_of` = its
++/// registered domain), so it writes `store.insert((partition_top, origin), v)`; every entry
++/// whose (top part, origin site) differs from the grant's partition is unchanged
++/// (lifecycle.rs Send step, with the partition key now two-dimensional).
++pub proof fn lemma_storage_data_stays_in_partition<L, W, S, O, V>(
++    grants: Map<L, StorageGrant<W, S>>, el: L, webview: W, origin: O, site_of: spec_fn(O) -> Option<S>,
++    store: Map<(Option<S>, O), V>, v: V)
++    requires storage_may_send_spec(grants, el, StorageRequest::Data { webview, claimed_site: site_of(origin) }),
+     ensures
+         storage_key(grants, el) is Some,
+-        claimed == storage_key(grants, el),
++        grants[el].top is Some,
++        site_of(origin) == storage_key(grants, el),
+         grants[el].webviews@.contains(webview),
+-        forall|k: S| Some(k) != storage_key(grants, el) ==>
+-            (#[trigger] store.insert(claimed.unwrap(), v).contains_key(k)) == store.contains_key(k)
+-            && (store.contains_key(k) ==> store.insert(claimed.unwrap(), v)[k] == store[k]),
++        forall|t: Option<S>, o: O| (t, site_of(o)) != storage_partition(grants[el]) ==>
++            (#[trigger] store.insert((storage_partition(grants[el]).0, origin), v).contains_key((t, o)))
++                == store.contains_key((t, o))
++            && (store.contains_key((t, o)) ==>
++                store.insert((storage_partition(grants[el]).0, origin), v)[(t, o)] == store[(t, o)]),
++{
++}
++
++/// Two grants with different (top, site) pairs never share a storage key: the same frame
++/// site under two different top-level sites (an a.com iframe in b.com vs. an a.com tab, or
++/// vs. an a.com iframe in c.com) gets two different keys.
++pub proof fn lemma_storage_partition_injective<W, S>(g1: StorageGrant<W, S>, g2: StorageGrant<W, S>)
++    requires g1.top is Some, g1.site is Some, g2.top is Some, g2.site is Some,
++    ensures storage_partition(g1) == storage_partition(g2) <==> (g1.top == g2.top && g1.site == g2.site),
+ {
+ }
+ 
+@@ -183,8 +233,10 @@
+ /// What isolates two sets of network state.
+ #[derive(Clone, Debug, Eq, Hash, PartialEq)]
+ pub enum PartitionKey<S, L> {
+-    /// Registered domain (or IP) of the event loop's site.
+-    Site(S),
++    /// `Site(top, frame)`: registered domain (or IP) of the top-level document of the frame
++    /// tree, and of the frame itself. An a.com frame under b.com is `Site(b.com, a.com)`,
++    /// an a.com tab is `Site(a.com, a.com)`: different partitions.
++    Site(S, S),
+     /// Sandboxed / opaque: nothing is shared with any other event loop.
+     Opaque(L),
+ }
+@@ -209,8 +261,11 @@
+     Partition(&'a PartitionKey<S, L>),
+ }
+ 
+-pub open spec fn key_from_grant<S, L>(el: L, site: Option<S>) -> PartitionKey<S, L> {
+-    match site { Some(s) => PartitionKey::Site(s), None => PartitionKey::Opaque(el) }
++pub open spec fn key_from_grant<S, L>(el: L, top: Option<S>, site: Option<S>) -> PartitionKey<S, L> {
++    match (top, site) {
++        (Some(t), Some(s)) => PartitionKey::Site(t, s),
++        _ => PartitionKey::Opaque(el),
++    }
+ }
+ 
+ pub enum RouteSpec<S, L> { Drop, Base, Partition(PartitionKey<S, L>) }
+@@ -222,7 +277,7 @@
+             NetRequest::History => RouteSpec::Base,
+             NetRequest::InPartition => RouteSpec::Partition(grants[el]),
+             NetRequest::Mediator { origin_site } => match grants[el] {
+-                PartitionKey::Site(s) => if origin_site == Some(s) { RouteSpec::Partition(grants[el]) } else { RouteSpec::Drop },
++                PartitionKey::Site(_, s) => if origin_site == Some(s) { RouteSpec::Partition(grants[el]) } else { RouteSpec::Drop },
+                 PartitionKey::Opaque(_) => RouteSpec::Drop,
+             },
+         }
+@@ -254,16 +309,20 @@
+         NetGrants { grants: HashMap::new() }
+     }
+ 
+-    /// `GrantEventLoop`: the first grant for a loop fixes its partition.
+-    pub fn grant(&mut self, el: L, site: Option<S>)
++    /// `GrantEventLoop`: the first grant for a scope fixes its partition (top, frame); an
++    /// opaque top or frame gives a partition of the scope's own.
++    pub fn grant(&mut self, el: L, top: Option<S>, site: Option<S>)
+         requires lawful::<L, L, S>(), old(self).inv(),
+         ensures
+             final(self).inv(),
+             final(self).view() == (if old(self).view().contains_key(el) { old(self).view() }
+-                else { old(self).view().insert(el, key_from_grant(el, site)) }),
++                else { old(self).view().insert(el, key_from_grant(el, top, site)) }),
+     {
+         if !self.grants.contains_key(&el) {
+-            let key = match site { Some(s) => PartitionKey::Site(s), None => PartitionKey::Opaque(el) };
++            let key = match (top, site) {
++                (Some(t), Some(s)) => PartitionKey::Site(t, s),
++                _ => PartitionKey::Opaque(el),
++            };
+             self.grants.insert(el, key);
+         }
+     }
+@@ -287,7 +346,7 @@
+         match req {
+             NetRequest::History => Route::Base,
+             NetRequest::Mediator { origin_site } => match key {
+-                PartitionKey::Site(s) => {
++                PartitionKey::Site(_, s) => {
+                     proof { reveal(obeys_concrete_eq); }
+                     match origin_site {
+                         Some(o) => if o.eq(s) { Route::Partition(key) } else { Route::Drop },
+@@ -309,7 +368,7 @@
+     ensures
+         match net_route_spec(grants, el, req) {
+             RouteSpec::Partition(k) => k == grants[el] && (k is Opaque ==> k == PartitionKey::<S, L>::Opaque(el))
+-                && (req is Mediator ==> k is Site && req->origin_site == Some(k->Site_0)),
++                && (req is Mediator ==> k is Site && req->origin_site == Some(k->Site_1)),
+             RouteSpec::Base => req is History && grants.contains_key(el),
+             RouteSpec::Drop => true,
+         },
+@@ -317,4 +376,21 @@
+ {
+ }
+ 
++/// Granted scopes with different (top, frame) pairs never share network state: in
++/// particular an a.com frame under b.com and an a.com tab (or an a.com frame under c.com)
++/// are routed to different partitions, whatever they send.
++pub proof fn lemma_net_top_level_separation<S, L>(
++    grants: Map<L, PartitionKey<S, L>>, e1: L, e2: L, r1: NetRequest<S>, r2: NetRequest<S>,
++    t1: Option<S>, s1: Option<S>, t2: Option<S>, s2: Option<S>)
++    requires
++        forall|e: L| #[trigger] grants.contains_key(e) && grants[e] is Opaque ==> grants[e] == PartitionKey::<S, L>::Opaque(e),
++        grants.contains_key(e1), grants[e1] == key_from_grant(e1, t1, s1),
++        grants.contains_key(e2), grants[e2] == key_from_grant(e2, t2, s2),
++        net_route_spec(grants, e1, r1) is Partition, net_route_spec(grants, e2, r2) is Partition,
++        e1 != e2 && (t1 != t2 || s1 != s2 || t1 is None || s1 is None),
++    ensures
++        net_route_spec(grants, e1, r1)->Partition_0 != net_route_spec(grants, e2, r2)->Partition_0,
++{
++}
++
+ } // verus!
+diff -ruN a/components/shared/net/lib.rs b/components/shared/net/lib.rs
+--- a/components/shared/net/lib.rs
++++ b/components/shared/net/lib.rs
+@@ -645,11 +645,25 @@
+         }
+     }
+ 
+-    /// Constellation only: see [`CoreResourceMsg::GrantEventLoop`].
++    /// Constellation only: a first-party grant (top-level site == `site`), see
++    /// [`CoreResourceMsg::GrantEventLoop`].
+     pub fn grant_event_loop(&self, event_loop: ScriptEventLoopId, site: Option<Host>) {
+-        let _ = self
+-            .core_thread
+-            .send(CoreResourceMsg::GrantEventLoop { event_loop, site });
++        self.grant_partition(event_loop, site.clone(), site);
++    }
++
++    /// Constellation only: the scope `event_loop` (a pipeline's channel, see
++    /// [`ResourceThreads::scoped_to`]) serves frame site `site` under top-level site `top_site`.
++    pub fn grant_partition(
++        &self,
++        event_loop: ScriptEventLoopId,
++        top_site: Option<Host>,
++        site: Option<Host>,
++    ) {
++        let _ = self.core_thread.send(CoreResourceMsg::GrantEventLoop {
++            event_loop,
++            top_site,
++            site,
++        });
+     }
+ 
+     pub fn cache_entries(&self) -> Vec<CacheEntryDescriptor> {
+@@ -941,8 +955,11 @@
+     /// (`None`: opaque, gets a private partition of its own). The first grant fixes the site.
+     /// Cookies, HTTP cache, auth cache, HSTS and connection pool of that loop's fetches
+     /// live in the partition for this site. Ignored when it arrives through `FromScript`.
++    /// `top_site` is the site of the top-level document of the frame tree; the partition
++    /// is (top_site, site), opaque if either is `None`.
+     GrantEventLoop {
+         event_loop: ScriptEventLoopId,
++        top_site: Option<Host>,
+         site: Option<Host>,
+     },
+     /// Added by the per-event-loop forwarder (see [`ResourceThreads::scoped_to`]); the
+diff -ruN a/components/shared/script/lib.rs b/components/shared/script/lib.rs
+--- a/components/shared/script/lib.rs
++++ b/components/shared/script/lib.rs
+@@ -101,6 +101,11 @@
+     pub target_snapshot_params: TargetSnapshotParams,
+     /// Name of this iframe, if any
+     pub frame_name: Option<String>,
++    /// Network channels of this pipeline only: the resource thread derives the partition
++    /// (top-level site, frame site) of everything sent on them from the constellation's grant.
++    pub resource_threads: ResourceThreads,
++    /// Web storage channels of this pipeline only (same grant).
++    pub storage_threads: StorageThreads,
+ }
+ 
+ /// When a pipeline is closed, should its browsing context be discarded too?
+diff -ruN a/components/shared/storage/webstorage_thread.rs b/components/shared/storage/webstorage_thread.rs
+--- a/components/shared/storage/webstorage_thread.rs
++++ b/components/shared/storage/webstorage_thread.rs
+@@ -112,10 +112,13 @@
+     /// Measure memory used by this thread and send the report over the provided channel.
+     CollectMemoryReport(ReportsChan),
+ 
+-    /// Constellation only: event loop `event_loop` hosts `webview` and serves site `site`.
++    /// Constellation only: scope `event_loop` (a pipeline's or an event loop's channel)
++    /// may name `webview` and serves frame site `site` under top-level site `top_site`.
++    /// Data is keyed by (top-level site, origin); `None` sites get no data access.
+     Grant {
+         event_loop: ScriptEventLoopId,
+         webview: WebViewId,
++        top_site: Option<Host>,
+         site: Option<Host>,
+     },
+ 
+diff -ruN a/components/storage/tests/webstorage.rs b/components/storage/tests/webstorage.rs
+--- a/components/storage/tests/webstorage.rs
++++ b/components/storage/tests/webstorage.rs
+@@ -465,7 +465,7 @@
+     let a = ServoUrl::parse("https://a.com").unwrap().origin();
+     let (loop_a, loop_b) = (ScriptEventLoopId::new(), ScriptEventLoopId::new());
+     for (event_loop, site) in [(loop_a, site_of("https://a.com")), (loop_b, site_of("https://b.com"))] {
+-        let grant = WebStorageThreadMsg::Grant { event_loop, webview: TEST_WEBVIEW_ID, site };
++        let grant = WebStorageThreadMsg::Grant { event_loop, webview: TEST_WEBVIEW_ID, top_site: site.clone(), site };
+         threads.send(grant).unwrap();
+     }
+     let (scoped_a, scoped_b) = (threads.scoped_to(loop_a), threads.scoped_to(loop_b));
+@@ -483,3 +483,56 @@
+     assert_eq!(get(&scoped_b), None, "b.com's loop read a.com's storage");
+     assert_eq!(get(&threads.scoped_to(ScriptEventLoopId::new())), None, "ungranted loop got access");
+ }
++
++/// An a.com iframe under b.com and under c.com, and an a.com tab: three partitions for the
++/// same origin (localStorage and sessionStorage). The top-level site comes from the grant
++/// of the pipeline's scope only. Two a.com frames under b.com share. Data written by the
++/// a.com tab is still on the unscoped (first-party) key, as before partitioning.
++#[test]
++fn iframe_in_two_top_level_sites_is_partitioned() {
++    let (_data, _private_data, (_, threads)) = WebStorageTest::create_threads();
++    let site_of = |url: &str| registered_domain_name(&ServoUrl::parse(url).unwrap());
++    let a = ServoUrl::parse("https://a.com").unwrap().origin();
++    let scope = |top: &str, frame: &str| {
++        let event_loop = ScriptEventLoopId::new();
++        let grant = WebStorageThreadMsg::Grant {
++            event_loop,
++            webview: TEST_WEBVIEW_ID,
++            top_site: site_of(top),
++            site: site_of(frame),
++        };
++        threads.send(grant).unwrap();
++        threads.scoped_to(event_loop)
++    };
++    let tab_a = scope("https://a.com", "https://a.com");
++    let a_in_b = scope("https://b.com", "https://a.com");
++    let a_in_b2 = scope("https://www.b.com", "https://sub.a.com");
++    let a_in_c = scope("https://c.com", "https://a.com");
++    let a_in_sandboxed_top = scope("about:blank", "https://a.com");
++    for storage_type in [WebStorageType::Local, WebStorageType::Session] {
++        let set = |threads: &StorageThreads, value: &str| {
++            let (sender, receiver) = base_channel::channel().unwrap();
++            let msg = WebStorageThreadMsg::SetItem(sender, storage_type, TEST_WEBVIEW_ID, a.clone(), "k".into(), value.into());
++            threads.send(msg).unwrap();
++            receiver.recv().ok()
++        };
++        let get = |threads: &StorageThreads| {
++            let (sender, receiver) = base_channel::channel().unwrap();
++            let msg = WebStorageThreadMsg::GetItem(sender, storage_type, TEST_WEBVIEW_ID, a.clone(), "k".into());
++            threads.send(msg).unwrap();
++            receiver.recv().ok()
++        };
++        assert!(set(&tab_a, "tab").unwrap().is_ok());
++        assert!(set(&a_in_b, "in b").unwrap().is_ok());
++        assert_eq!(get(&tab_a), Some(Some("tab".into())), "{storage_type:?}");
++        assert_eq!(get(&a_in_b), Some(Some("in b".into())), "{storage_type:?}");
++        assert_eq!(get(&a_in_b2), Some(Some("in b".into())), "same (top, frame) sites share");
++        assert_eq!(get(&a_in_c), Some(None), "a.com under c.com saw another partition");
++        assert!(set(&a_in_c, "in c").unwrap().is_ok());
++        assert_eq!(get(&a_in_b), Some(Some("in b".into())));
++        assert_eq!(get(&tab_a), Some(Some("tab".into())));
++        assert_eq!(get(&a_in_sandboxed_top), None, "opaque top-level site got data access");
++        // The unscoped (trusted) sender uses the first-party key.
++        assert_eq!(get(&threads), Some(Some("tab".into())));
++    }
++}
+diff -ruN a/components/storage/webstorage/mod.rs b/components/storage/webstorage/mod.rs
+--- a/components/storage/webstorage/mod.rs
++++ b/components/storage/webstorage/mod.rs
+@@ -126,6 +126,28 @@
+     }
+ }
+ 
++/// What web storage data is keyed by: the origin, and for a third-party context the
++/// top-level site it is embedded under (`None` when the top-level site is the origin's own
++/// site, which is also the key of all data stored before top-level partitioning).
++/// `top` comes from the scope's grant (`isolation_core::StorageGrants::partition_top`).
++#[derive(Clone, Debug, Eq, Hash, MallocSizeOf, PartialEq)]
++pub struct StorageKey {
++    top: Option<String>,
++    origin: ImmutableOrigin,
++}
++
++impl StorageKey {
++    fn first_party(origin: ImmutableOrigin) -> Self {
++        StorageKey { top: None, origin }
++    }
++
++    /// Cleared by `ClearDataForSites(sites)`: data of those origins (in any top-level
++    /// context), and data stored by anyone under one of those sites as top-level site.
++    fn matches_sites(&self, origins: &[ImmutableOrigin], sites: &[String]) -> bool {
++        origins.contains(&self.origin) || self.top.as_ref().is_some_and(|top| sites.contains(top))
++    }
++}
++
+ #[derive(Clone, Default, MallocSizeOf)]
+ pub struct OriginEntry {
+     tree: BTreeMap<String, String>,
+@@ -210,10 +232,10 @@
+     port: GenericReceiver<WebStorageThreadMsg>,
+     session_storage_origins: StorageOrigins,
+     local_storage_origins: StorageOrigins,
+-    session_data: FxHashMap<WebViewId, FxHashMap<ImmutableOrigin, OriginEntry>>,
++    session_data: FxHashMap<WebViewId, FxHashMap<StorageKey, OriginEntry>>,
+     storage_directory: Option<PathBuf>,
+     thread_pool: Arc<ThreadPool>,
+-    environments: FxHashMap<ImmutableOrigin, WebStorageEnvironment<SqliteEngine>>,
++    environments: FxHashMap<StorageKey, WebStorageEnvironment<SqliteEngine>>,
+     /// What each script event loop may access, as granted by the constellation
+     /// (verified in `isolation_core`).
+     grants: StorageGrants<ScriptEventLoopId, WebViewId, Host>,
+@@ -251,9 +273,10 @@
+                 WebStorageThreadMsg::Grant {
+                     event_loop,
+                     webview,
++                    top_site,
+                     site,
+                 } => {
+-                    self.grants.grant(event_loop, webview, site);
++                    self.grants.grant(event_loop, webview, top_site, site);
+                     continue;
+                 },
+                 WebStorageThreadMsg::FromScript(event_loop, msg) => {
+@@ -261,11 +284,20 @@
+                         warn!("Dropping web storage request outside {event_loop:?}'s partition");
+                         continue;
+                     }
+-                    *msg
++                    // Top-level part of the key: from the grant, never from the message.
++                    let top = match *msg {
++                        WebStorageThreadMsg::Clone { .. } => None,
++                        _ => self
++                            .grants
++                            .partition_top(event_loop)
++                            .map(|top| top.to_string()),
++                    };
++                    (*msg, top)
+                 },
+-                msg => msg,
++                msg => (msg, None),
+             };
+-            if !self.handle(msg) {
++            let (msg, top) = msg;
++            if !self.handle(msg, top) {
+                 break;
+             }
+         }
+@@ -301,17 +333,19 @@
+         self.grants.script_may_send(event_loop, &request)
+     }
+ 
+-    /// Serve one trusted message; returns `false` on `Exit`.
+-    fn handle(&mut self, msg: WebStorageThreadMsg) -> bool {
++    /// Serve one trusted (or checked) message for the top-level key part `top`; returns
++    /// `false` on `Exit`.
++    fn handle(&mut self, msg: WebStorageThreadMsg, top: Option<String>) -> bool {
++        let key = |origin: ImmutableOrigin| StorageKey { top: top.clone(), origin };
+         match msg {
+             WebStorageThreadMsg::Length(sender, storage_type, webview_id, url) => {
+-                self.length(sender, storage_type, webview_id, url)
++                self.length(sender, storage_type, webview_id, key(url))
+             },
+             WebStorageThreadMsg::Key(sender, storage_type, webview_id, url, index) => {
+-                self.key(sender, storage_type, webview_id, url, index)
++                self.key(sender, storage_type, webview_id, key(url), index)
+             },
+             WebStorageThreadMsg::Keys(sender, storage_type, webview_id, url) => {
+-                self.keys(sender, storage_type, webview_id, url)
++                self.keys(sender, storage_type, webview_id, key(url))
+             },
+             WebStorageThreadMsg::SetItem(
+                 sender,
+@@ -321,16 +355,16 @@
+                 name,
+                 value,
+             ) => {
+-                self.set_item(sender, storage_type, webview_id, url, name, value);
++                self.set_item(sender, storage_type, webview_id, key(url), name, value);
+             },
+             WebStorageThreadMsg::GetItem(sender, storage_type, webview_id, url, name) => {
+-                self.request_item(sender, storage_type, webview_id, url, name)
++                self.request_item(sender, storage_type, webview_id, key(url), name)
+             },
+             WebStorageThreadMsg::RemoveItem(sender, storage_type, webview_id, url, name) => {
+-                self.remove_item(sender, storage_type, webview_id, url, name);
++                self.remove_item(sender, storage_type, webview_id, key(url), name);
+             },
+             WebStorageThreadMsg::Clear(sender, storage_type, webview_id, url) => {
+-                self.clear(sender, storage_type, webview_id, url);
++                self.clear(sender, storage_type, webview_id, key(url));
+             },
+             WebStorageThreadMsg::Clone {
+                 sender,
+@@ -391,7 +425,7 @@
+         }
+     }
+ 
+-    fn get_origin_location(&self, origin: &ImmutableOrigin) -> Option<PathBuf> {
++    fn get_origin_location(&self, key: &StorageKey) -> Option<PathBuf> {
+         match &self.storage_directory {
+             Some(storage_directory) => {
+                 const NAMESPACE_SERVO_WEBSTORAGE: &uuid::Uuid = &Uuid::from_bytes([
+@@ -400,62 +434,69 @@
+                 ]);
+                 let origin_uuid = Uuid::new_v5(
+                     NAMESPACE_SERVO_WEBSTORAGE,
+-                    origin.ascii_serialization().as_bytes(),
++                    key.origin.ascii_serialization().as_bytes(),
+                 );
+-                Some(
+-                    storage_directory
+-                        .join("webstorage")
+-                        .join(origin_uuid.to_string()),
+-                )
++                let origin_dir = storage_directory
++                    .join("webstorage")
++                    .join(origin_uuid.to_string());
++                // First-party data stays where it was; data of the origin as a third party
++                // under top-level site `top` goes below it, so deleting the origin's
++                // directory deletes its partitions too.
++                Some(match &key.top {
++                    None => origin_dir,
++                    Some(top) => origin_dir.join("partitions").join(
++                        Uuid::new_v5(NAMESPACE_SERVO_WEBSTORAGE, top.as_bytes()).to_string(),
++                    ),
++                })
+             },
+             None => None,
+         }
+     }
+ 
+-    fn add_new_environment(&mut self, origin: &ImmutableOrigin) -> Result<(), rusqlite::Error> {
+-        let origin_location = self.get_origin_location(origin);
++    fn add_new_environment(&mut self, key: &StorageKey) -> Result<(), rusqlite::Error> {
++        let origin_location = self.get_origin_location(key);
+ 
+         let engine = SqliteEngine::new(&origin_location, self.thread_pool.clone())?;
+         let environment = WebStorageEnvironment::new(engine);
+-        self.environments.insert(origin.clone(), environment);
++        self.environments.insert(key.clone(), environment);
+         Ok(())
+     }
+ 
+     fn get_environment(
+         &mut self,
+-        origin: &ImmutableOrigin,
++        key: &StorageKey,
+     ) -> Result<&WebStorageEnvironment<SqliteEngine>, rusqlite::Error> {
+-        if self.environments.contains_key(origin) {
++        if self.environments.contains_key(key) {
+             return Ok(self
+                 .environments
+-                .get(origin)
++                .get(key)
+                 .expect("environment should exist after contains_key check"));
+         }
+ 
+-        self.add_new_environment(origin)?;
++        self.add_new_environment(key)?;
+ 
+         Ok(self
+             .environments
+-            .get(origin)
++            .get(key)
+             .expect("environment should exist after add_new_environment"))
+     }
+ 
+     fn get_environment_mut(
+         &mut self,
+-        origin: &ImmutableOrigin,
++        key: &StorageKey,
+     ) -> Result<&mut WebStorageEnvironment<SqliteEngine>, rusqlite::Error> {
+-        if self.environments.contains_key(origin) {
++        if self.environments.contains_key(key) {
+             return Ok(self
+                 .environments
+-                .get_mut(origin)
++                .get_mut(key)
+                 .expect("environment should exist after contains_key check"));
+         }
+ 
+-        self.add_new_environment(origin)?;
++        self.add_new_environment(key)?;
+ 
+         Ok(self
+             .environments
+-            .get_mut(origin)
++            .get_mut(key)
+             .expect("environment should exist after add_new_environment"))
+     }
+ 
+@@ -463,22 +504,22 @@
+         &mut self,
+         storage_type: WebStorageType,
+         webview_id: WebViewId,
+-        origin: ImmutableOrigin,
++        key: StorageKey,
+     ) -> Option<&OriginEntry> {
+         match storage_type {
+             WebStorageType::Session => self
+                 .session_data
+                 .get(&webview_id)
+-                .and_then(|origin_map| origin_map.get(&origin)),
++                .and_then(|origin_map| origin_map.get(&key)),
+             WebStorageType::Local => {
+                 // FIXME: Selecting data for read only operations should not
+                 // create a new origin descriptor. However, this currently
+                 // needs to happen because get_environment always creates an
+                 // environment, even for read only operations.
+-                if self.local_storage_origins.ensure_origin_descriptor(&origin) {
++                if self.local_storage_origins.ensure_origin_descriptor(&key.origin) {
+                     self.save_local_storage_origins();
+                 }
+-                match self.get_environment(&origin) {
++                match self.get_environment(&key) {
+                     Ok(env) => Some(&env.data),
+                     Err(e) => {
+                         warn!("Failed to get storage environment: {:?}", e);
+@@ -493,22 +534,22 @@
+         &mut self,
+         storage_type: WebStorageType,
+         webview_id: WebViewId,
+-        origin: ImmutableOrigin,
++        key: StorageKey,
+     ) -> Option<&mut OriginEntry> {
+         match storage_type {
+             WebStorageType::Session => self
+                 .session_data
+                 .get_mut(&webview_id)
+-                .and_then(|origin_map| origin_map.get_mut(&origin)),
++                .and_then(|origin_map| origin_map.get_mut(&key)),
+             WebStorageType::Local => {
+                 // FIXME: Selecting data for read only operations should not
+                 // create a new origin descriptor. However, this currently
+                 // needs to happen because get_environment always creates an
+                 // environment, even for read only operations.
+-                if self.local_storage_origins.ensure_origin_descriptor(&origin) {
++                if self.local_storage_origins.ensure_origin_descriptor(&key.origin) {
+                     self.save_local_storage_origins();
+                 }
+-                match self.get_environment_mut(&origin) {
++                match self.get_environment_mut(&key) {
+                     Ok(env) => Some(&mut env.data),
+                     Err(e) => {
+                         warn!("Failed to get storage environment: {:?}", e);
+@@ -523,25 +564,25 @@
+         &mut self,
+         storage_type: WebStorageType,
+         webview_id: WebViewId,
+-        origin: ImmutableOrigin,
++        key: StorageKey,
+     ) -> Option<&mut OriginEntry> {
+         match storage_type {
+             WebStorageType::Session => {
+                 self.session_storage_origins
+-                    .ensure_origin_descriptor(&origin);
++                    .ensure_origin_descriptor(&key.origin);
+                 Some(
+                     self.session_data
+                         .entry(webview_id)
+                         .or_default()
+-                        .entry(origin)
++                        .entry(key)
+                         .or_default(),
+                 )
+             },
+             WebStorageType::Local => {
+-                if self.local_storage_origins.ensure_origin_descriptor(&origin) {
++                if self.local_storage_origins.ensure_origin_descriptor(&key.origin) {
+                     self.save_local_storage_origins();
+                 }
+-                match self.get_environment_mut(&origin) {
++                match self.get_environment_mut(&key) {
+                     Ok(env) => Some(&mut env.data),
+                     Err(e) => {
+                         warn!("Failed to get storage environment: {:?}", e);
+@@ -557,9 +598,9 @@
+         sender: GenericSender<usize>,
+         storage_type: WebStorageType,
+         webview_id: WebViewId,
+-        origin: ImmutableOrigin,
++        key: StorageKey,
+     ) {
+-        let data = self.select_data(storage_type, webview_id, origin);
++        let data = self.select_data(storage_type, webview_id, key);
+         sender
+             .send(data.map_or(0, |entry| entry.inner().len()))
+             .unwrap();
+@@ -570,10 +611,10 @@
+         sender: GenericSender<Option<String>>,
+         storage_type: WebStorageType,
+         webview_id: WebViewId,
+-        origin: ImmutableOrigin,
++        key: StorageKey,
+         index: u32,
+     ) {
+-        let data = self.select_data(storage_type, webview_id, origin);
++        let data = self.select_data(storage_type, webview_id, key);
+         let key = data
+             .and_then(|entry| entry.inner().keys().nth(index as usize))
+             .cloned();
+@@ -585,9 +626,9 @@
+         sender: GenericSender<Vec<String>>,
+         storage_type: WebStorageType,
+         webview_id: WebViewId,
+-        origin: ImmutableOrigin,
++        key: StorageKey,
+     ) {
+-        let data = self.select_data(storage_type, webview_id, origin);
++        let data = self.select_data(storage_type, webview_id, key);
+         let keys = data.map_or(vec![], |entry| entry.inner().keys().cloned().collect());
+ 
+         sender.send(keys).unwrap();
+@@ -602,11 +643,11 @@
+         sender: GenericSender<Result<(bool, Option<String>), ()>>,
+         storage_type: WebStorageType,
+         webview_id: WebViewId,
+-        origin: ImmutableOrigin,
++        key: StorageKey,
+         name: String,
+         value: String,
+     ) {
+-        let Some(entry) = self.ensure_data_mut(storage_type, webview_id, origin.clone()) else {
++        let Some(entry) = self.ensure_data_mut(storage_type, webview_id, key.clone()) else {
+             sender.send(Err(())).unwrap();
+             return;
+         };
+@@ -627,7 +668,7 @@
+             Err(())
+         } else if storage_type == WebStorageType::Local {
+             let old_value = entry.insert(name.clone(), value.clone());
+-            if let Ok(env) = self.get_environment_mut(&origin) {
++            if let Ok(env) = self.get_environment_mut(&key) {
+                 env.set(&name, &value);
+             }
+             Ok((true, old_value))
+@@ -642,10 +683,10 @@
+         sender: GenericSender<Option<String>>,
+         storage_type: WebStorageType,
+         webview_id: WebViewId,
+-        origin: ImmutableOrigin,
++        key: StorageKey,
+         name: String,
+     ) {
+-        let data = self.select_data(storage_type, webview_id, origin);
++        let data = self.select_data(storage_type, webview_id, key);
+         sender
+             .send(data.and_then(|entry| entry.inner().get(&name)).cloned())
+             .unwrap();
+@@ -657,14 +698,14 @@
+         sender: GenericSender<Option<String>>,
+         storage_type: WebStorageType,
+         webview_id: WebViewId,
+-        origin: ImmutableOrigin,
++        key: StorageKey,
+         name: String,
+     ) {
+-        let data = self.select_data_mut(storage_type, webview_id, origin.clone());
++        let data = self.select_data_mut(storage_type, webview_id, key.clone());
+         let old_value = data.and_then(|entry| entry.remove(&name));
+         sender.send(old_value).unwrap();
+         if storage_type == WebStorageType::Local &&
+-            let Ok(env) = self.get_environment_mut(&origin)
++            let Ok(env) = self.get_environment_mut(&key)
+         {
+             env.delete(&name);
+         }
+@@ -675,9 +716,9 @@
+         sender: GenericSender<bool>,
+         storage_type: WebStorageType,
+         webview_id: WebViewId,
+-        origin: ImmutableOrigin,
++        key: StorageKey,
+     ) {
+-        let data = self.select_data_mut(storage_type, webview_id, origin.clone());
++        let data = self.select_data_mut(storage_type, webview_id, key.clone());
+         sender
+             .send(data.is_some_and(|entry| {
+                 if !entry.inner().is_empty() {
+@@ -689,7 +730,7 @@
+             }))
+             .unwrap();
+         if storage_type == WebStorageType::Local &&
+-            let Ok(env) = self.get_environment_mut(&origin)
++            let Ok(env) = self.get_environment_mut(&key)
+         {
+             env.clear();
+         }
+@@ -718,21 +759,19 @@
+                 let origins = self.session_storage_origins.take_origins_for_sites(sites);
+ 
+                 self.session_data.retain(|_, origins_map| {
+-                    for origin in &origins {
+-                        origins_map.remove(origin);
+-                    }
++                    origins_map.retain(|key, _| !key.matches_sites(&origins, sites));
+                     !origins_map.is_empty()
+                 });
+             },
+             WebStorageType::Local => {
+                 let origins = self.local_storage_origins.take_origins_for_sites(sites);
+ 
++                self.environments
++                    .retain(|key, _| !key.matches_sites(&origins, sites));
+                 if self.storage_directory.is_some() {
+                     for origin in origins {
+-                        self.environments.remove(&origin);
+-
+                         let origin_location = self
+-                            .get_origin_location(&origin)
++                            .get_origin_location(&StorageKey::first_party(origin.clone()))
+                             .expect("Should always be able to get origin location.");
+ 
+                         if let Err(error) = std::fs::remove_dir_all(&origin_location) {
+@@ -742,10 +781,6 @@
+                     }
+ 
+                     self.save_local_storage_origins();
+-                } else {
+-                    for origin in origins {
+-                        self.environments.remove(&origin);
+-                    }
+                 }
+             },
+         }
