@@ -73,3 +73,11 @@ Research: dispatch priority vs matchit refinement; typed.rs recovering deseriali
 
 ## Overall blockers (counts are grep-based, not exhaustive)
 Async/BoxFuture/dyn dominate: pipeline.rs and guard.rs use `Arc<dyn Chained>` / `Arc<dyn Provider>` / `BoxFuture` throughout; validation rules and session store are async-trait style (`mod.rs:910`, `store.rs:63`). Verus cannot verify these directly: use the "functional core + assumed shell" split.
+
+## Differential test: is_more_specific vs matchit 0.8.4 (Dec 14)
+
+- harness: /mnt/home/sichang/agents/vl_verif_backend/matchit_diff (not in a repo)
+- space: 301 patterns (≤3 segments from a, b, ab, {p}, a{p}, {p}b, plus trailing {*r}) × paths ≤4 segments
+- for each pattern pair that matchit accepts together and a path both match, check that is_more_specific(winner, loser) && !is_more_specific(loser, winner)
+- result: 38237 cases, 0 mismatches
+- inference: on this space the hand-written rule agrees with matchit; a Verus proof would only add the guarantee beyond the tested space, against an axiomatized matchit spec, so target 1 is smaller than "research"
