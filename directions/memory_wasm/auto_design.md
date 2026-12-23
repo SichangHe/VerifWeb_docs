@@ -19,6 +19,16 @@ Verus checks proofs, but the agent could still prove a statement that says too l
 - The few containers keep descriptions that people review once.
 - **Strongest objection:** the original code must be verified too. Verus may not accept it without rewriting, which excludes some apps or puts trust in edited code. Functions that may give several results (copies, hash map order) need care. Every module dropped for such reasons is reported.
 
+### Holes found by an outside review (Dec 23, ChatGPT, passed on by dirs_memory), and our fixes
+"One description that allows one result" is not enough by itself: an agent could exclude awkward inputs, or write a description that nothing meets.
+- **Who sets the statement:** a fixed tool, not the agent, lists the module's public functions, the allowed inputs and what callers can observe. The agent only supplies proofs.
+- **What the statement says:** the same calls on old and new code give the same results. The agent may prove this through a single-result description, or through a relation between old and new stored data that every function preserves. The reviewer prefers the relation; the first test below decides.
+- **A result must exist too,** not only be unique.
+- **Panics and endless loops:** the new code must not add any. If the original can panic or hang on an input, that case is either modelled or reported as not covered, never silently excluded.
+- **Indirect ways to see the data:** clean-up order (`Drop`), derived traits (`Eq`, `Hash`, `Ord`, `Debug`, `Clone`, serde), addresses, and `size_of` in outside code. The tool must find these from resolved types, not by text search, and reject what it cannot cover.
+
+None of this is built yet.
+
 ## Why not one of the two alone
 - a proof per app only: nothing learned on one app helps the next
 - fixed rules only: the largest saving in the spreadsheet (138 of 356 MB: reading the input as a stream, and storing only entries that exist) needed new loading code, which differs per app
@@ -28,6 +38,8 @@ Found by dirs_memory's search; we checked the abstracts of the first two at the 
 - [Agentic Verified Optimization](https://arxiv.org/abs/2610.30188) (October 2026): agents write faster code plus a machine-checked proof that it equals the old code. The proof is about a copy of the program translated to Lean; that copy is only tested against the original. It measures speed, not memory.
 - [Isomer](https://arxiv.org/abs/2611.19113) (November 2026): proven rules that change how data is laid out. It is a new language, so it does not apply to existing Rust programs.
 - Tools that shrink data automatically without proof, such as ADE (CGO 2026), save little on average (5.6% of peak memory).
+- [Solidare](https://doi.org/10.1145/3563308) (OOPSLA 2022): given a chosen change of data types, generates an equivalent smart contract that costs less to run. [Revamp](https://doi.org/10.1145/3632870) (POPL 2024): given a new data form and its relation to the old one, regenerates a Java class. So changing stored data behind the same functions, automatically, is not new either. Abstracts only.
+- [MOA](https://arxiv.org/abs/2606.31368) (2026): agents cut memory in C/C++ code, with people reviewing the patches instead of a proof.
 - **Not found:** proven memory savings on existing Rust apps, or a proven library of compact Rust containers. Some of the searches were cut short, so this is not certain.
 - **So our difference is:** data shared by a whole module, and a proof about the Rust code that ships. "Agent plus equivalence proof" alone is no longer new.
 
@@ -35,8 +47,9 @@ Found by dirs_memory's search; we checked the abstracts of the first two at the 
 At a module boundary of the app that stays unchanged, the new code returns what the old code returned. Not claimed: the UI, speed, memory use, running out of memory, or anything outside the boundary; those are measured or tested, and reports say which.
 
 ## What would end this direction (set before trying a third app)
-- on 3 apps written by others, the proven changes save under 20% of the memory the app itself controls (page memory minus an empty page), or
-- most of the saving needs containers or rules made for that one app
+- on 3 apps written by others, the proven changes save under 20% of the memory the app itself controls (page memory at its peak minus an empty page; peak, because browser Wasm memory never shrinks), or
+- most of the saving needs containers or rules made for that one app, or
+- the first test fails within 2 weeks: take one unchanged module of an app by others, prove the original, replace its stored form and prove that, then let a second agent try to get a wrong change accepted
 - comparison to report each time: the same agent, free to change anything without proof
 
 ## Where we stand
