@@ -26,7 +26,7 @@ Sanity script: `sanity_core.sh` here (16 old + 13 new variants here; later ones 
         - e.g. a creator under another top-level site; the origin then comes from the load data
     - popup (`window.open`, `target=_blank`): its initial about:blank document lives in the opener's loop, in partition (site, site)
         - opener is first-party: same key, allowed; the popup reuses the opener's channels, and the constellation sends none
-            - reason: the reply goes to whoever claimed to be the opener, and that claim is not checked
+            - reason at the time: the reply goes to whoever claimed to be the opener, and that claim was not checked; it is now
         - opener under another top-level site, or a sandboxed iframe: refused before the embedder is asked; `window.open` returns null
 - also partitioned with the setting on
     - shared workers: manager and network grant per partition of the connecting document (was: per origin)
@@ -83,9 +83,9 @@ Sanity script: `sanity_core.sh` here (16 old + 13 new variants here; later ones 
 ## Not closed: need a larger change [F]
 - cross-site redirects: closed, see `redirects.md`
     - was: a navigation to a.com that redirects to c.com loaded c.com's document in the loop, and with the channels, picked for a.com
-- script messages to the constellation carry a pipeline id that the sender chooses
-    - a compromised loop can speak for another loop's pipeline (navigate it, post messages, start a shared worker in its partition)
-    - it does not get another partition's channels that way: pipelines go to a loop bound to their key, popup replies carry no channels
+- script messages to the constellation that name another loop's pipeline: closed, see `constellation_messages.md`
+    - was: a compromised loop could speak for another loop's pipeline (navigate it, post messages, start a shared worker in its partition)
+    - it did not get another partition's channels that way: pipelines go to a loop bound to their key, popup replies carry no channels
     - fix: one constellation channel per loop, stamped like the network and storage ones
 - service workers: one manager per origin with a first-party grant, also when registered from a third-party iframe (feature is off by default)
 - `BroadcastChannel`: routed by origin, not by partition

@@ -109,7 +109,7 @@ Constellation tables (the only global coordinator):
 - [F] Channel layer: `GenericSender` switches between crossbeam (in-process) and IPC; in-process variants panic if seen
   in multiprocess mode (`shared/base/generic_channel/mod.rs:129,175,519,563`). [I] In single-process mode, messages are
   not serialized, so the Rust type system, not a serialization boundary, is the only barrier: a script thread holding a
-  clone of `script_to_constellation_sender`, `resource_threads`, `storage_threads` can send ANY message those APIs accept.
+  clone of `script_to_constellation_sender` (closed for this one on the fork: `constellation_messages.md`), `resource_threads`, `storage_threads` can send ANY message those APIs accept.
 
 Embedder/WebDriver: [F] webview ids route constellation messages; embedder API is `servo/webview.rs` (1236 LOC) over `servo/servo.rs` (1645 LOC).
 [I] The embedder is fully trusted; no per-tab capability checks needed there.

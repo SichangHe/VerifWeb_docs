@@ -87,4 +87,82 @@ run "NAV spec: redirect ends the sandbox" "Some(document_site_spec(self.grant is
 run "NAV spec: handed over response keeps the site" "Some(document_site_spec(true, false, None, from))" "Some(document_site_spec(self.grant is Opaque, false, None, from))"
 run "NAV theorem: about:blank with the URL of another site" "        inherits ==> url is None,
 " ""
+# messages from script to the constellation (constellation_messages.md)
+run "MSG workers speak for any pipeline" "                    Some(context) => Some(*context),
+                    None => None,
+                },
+                MessageClass::Documents => None," "                    Some(context) => Some(*context),
+                    None => match self.homes.get(&pipeline) {
+                        Some(home) => Some(home.context),
+                        None => None,
+                    },
+                },
+                MessageClass::Documents => None,"
+run "MSG workers send messages of documents" "                MessageClass::Documents => None,
+            }
+        } else {" "                MessageClass::Documents => match entry.clients.get(&pipeline) {
+                    Some(context) => Some(*context),
+                    None => None,
+                },
+            }
+        } else {"
+run "MSG source pipeline not compared with its home" "Some(home) => if home.event_loop.eq(&el) { Some(home.context) } else { None }," "Some(home) => Some(home.context),"
+run "MSG named pipeline not compared with its home" "            Claim::Pipeline(pipeline) => match self.homes.get(pipeline) {
+                Some(home) => home.event_loop.eq(&el),
+                None => false," "            Claim::Pipeline(pipeline) => match self.homes.get(pipeline) {
+                Some(home) => true,
+                None => false,"
+run "MSG unknown pipeline accepted" "                Some(home) => home.event_loop.eq(&el),
+                None => false," "                Some(home) => home.event_loop.eq(&el),
+                None => true,"
+run "MSG owner not compared" "                Some(owner) => owner.eq(&el),
+                None => true," "                Some(owner) => true,
+                None => true,"
+run "MSG id in another namespace" "                Some(owner) => owner.eq(&el),
+                None => false," "                Some(owner) => true,
+                None => false,"
+run "MSG id in no namespace" "                Some(owner) => owner.eq(&el),
+                None => false," "                Some(owner) => owner.eq(&el),
+                None => true,"
+run "MSG other browsing context group reached" "Claim::Reach(group) => group.is_none() || same_site(group, &source.group)," "Claim::Reach(group) => true,"
+run "MSG origin not compared" "Claim::Origin(site) => site.is_none() || same_site(site, &source.granted)," "Claim::Origin(site) => true,"
+run "MSG origin of the URL accepted" "Claim::Origin(site) => site.is_none() || same_site(site, &source.granted)," "Claim::Origin(site) => site.is_none() || same_site(site, &source.granted) || same_site(site, &source.url),"
+run "MSG referrer not compared" "Claim::Url(site) => site.is_none() || same_site(site, &source.granted) || same_site(site, &source.url)," "Claim::Url(site) => true,"
+run "MSG failed fact accepted" "Claim::Fact(holds) => *holds," "Claim::Fact(holds) => true,"
+run "MSG only the first claim checked" "        while i < claims.len()
+            invariant
+                0 <= i <= claims@.len()," "        while i < 1 && i < claims.len()
+            invariant
+                0 <= i <= claims@.len(),"
+run "MSG claims not checked" "            if !self.claim_holds(el, source, &claims[i]) {" "            if false {"
+run "MSG source not checked" "        if !known { return false; }" ""
+run "MSG unknown sender accepted" "MessageClass::Sourceless => self.senders.contains_key(&el)," "MessageClass::Sourceless => true,"
+run "MSG pipeline changes its home" "        if self.homes.contains_key(&pipeline) { return false; }
+" ""
+run "MSG pipeline lives in workers" "        if !worker {
+            entry.pipelines.push(pipeline);" "        if true {
+            entry.pipelines.push(pipeline);"
+run "MSG namespace changes its owner" "        if self.namespaces.contains_key(&namespace) { return false; }
+" ""
+run "MSG sender replaced" "        if self.senders.contains_key(&el) { return false; }
+" ""
+run "MSG forget keeps the sender" "        let Some(entry) = self.senders.remove(&el) else { return };" "        let Some(entry) = self.senders.remove(&el) else { return };
+        self.senders.insert(el, SenderEntry { worker: false, pipelines: Vec::new(), namespaces: Vec::new(), clients: HashMap::new() });"
+run "MSG spec: any worker speaks for a pipeline" "let client = self.workers.contains_key(el) && self.workers[el].contains_key(pipeline);" "let client = self.workers.contains_key(el);"
+run "MSG spec: named pipeline unchecked" "Claim::Pipeline(p) => self.homes.contains_key(p) && self.homes[p].event_loop == el," "Claim::Pipeline(p) => self.homes.contains_key(p),"
+run "MSG spec: origin unchecked" "Claim::Origin(site) => site is None || site == source.granted," "Claim::Origin(site) => true,"
+run "MSG spec: namespace unchecked" "Claim::New(n) => self.namespaces.contains_key(n) && self.namespaces[n] == el," "Claim::New(n) => self.namespaces.contains_key(n),"
+run "PORT creating takes over a port" "        if !self.ports.contains_key(&port) {
+            let mut holders" "        if true {
+            let mut holders"
+run "PORT anybody can send a port" "let posted = record.posted || record.holders.contains(&el);" "let posted = true;"
+run "PORT delivered without being sent" "            if posted { holders.insert(el); }" "            holders.insert(el);"
+run "PORT delivery forgotten" "            if posted { holders.insert(el); }" ""
+run "PORT holder not compared" "            Some(record) => record.holders.contains(&el)," "            Some(record) => true,"
+run "PORT anybody may use a port" "        !self.ports.contains_key(&port) || self.holds(el, port)" "        true"
+run "PORT other end not compared" "            Some(peer) => self.holds(el, peer)," "            Some(peer) => true,"
+run "PORT spec: anybody can send a port" "    if !port_held(ports, el, port) { ports } else {
+        ports.insert(port, PortView { posted: true, ..ports[port] })" "    if !ports.contains_key(port) { ports } else {
+        ports.insert(port, PortView { posted: true, ..ports[port] })"
+run "PORT spec: delivered without being sent" "    if !ports.contains_key(port) || !ports[port].posted { ports } else {" "    if !ports.contains_key(port) { ports } else {"
 rm -rf $T

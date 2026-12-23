@@ -52,15 +52,14 @@ Sanity script: `sanity_core.sh` here (29 old + 15 new `NAV` variants).
 
 ## Open
 - a compromised loop
-    - messages to the constellation still name a pipeline the sender chooses; only `MoveNavigation` needs a key
-        - so it can change another pipeline's URL within that pipeline's site, or start navigations with forged referrer or origin
+    - naming another loop's pipeline, or another site as referrer or origin: closed, see `constellation_messages.md`
     - controls the Location and headers it hands over
     - can claim any URL or origin of its own site
     - can keep a sandboxed response; that document then stays with its own site's channels
 - trusted, not verified: URL to site mapping, that the constellation calls the verified functions, script's response forwarding
 - a sandboxed page that redirects to another site starts with an empty, opaque cookie jar
 - too many redirects: the load hangs instead of showing an error; `resource_thread.rs` drops errors returned before `main_fetch` [by reading; older than this change]
-- the script thread still panics when storage refuses a request
+- script thread panic when storage refuses a request: closed, see `constellation_messages.md`
 - going back to a discarded POST page without redirect: probably still the closed-body crash, not tested
 - an embedder that answers an intercepted request with another site's URL is now refused [by reading]
 - cost: one more pipeline, maybe a script thread, per cross-site hop
