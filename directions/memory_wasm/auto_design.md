@@ -11,7 +11,15 @@
   - **Accepted only if proven:** Verus must show that this app follows each container's rules, and that new loading code builds the same data as the old for every allowed input. Anything unproven is dropped and never counted.
 - **Strongest objection:** this may be textbook containers plus a profiler, a small step past Dargent and object inlining. It is new only if the same containers and their rules carry over to 3 or more apps we did not write.
 
-Why not one of the two alone
+## Who makes sure the right thing is proven? (same panel, idea from dirs_memory)
+Verus checks proofs, but the agent could still prove a statement that says too little.
+- **Choice:** at the module boundary, the old and the new code are both proven against one description of what the module does. The agent may draft it, but a fixed tool sets its form and checks that:
+  - it allows only one result for each input, so a vague description is rejected
+  - it adds no condition on inputs that the original did not need, unless every real caller is proven to meet it
+- The few containers keep descriptions that people review once.
+- **Strongest objection:** the original code must be verified too. Verus may not accept it without rewriting, which excludes some apps or puts trust in edited code. Functions that may give several results (copies, hash map order) need care. Every module dropped for such reasons is reported.
+
+## Why not one of the two alone
 - a proof per app only: nothing learned on one app helps the next
 - fixed rules only: the largest saving in the spreadsheet (138 of 356 MB: reading the input as a stream, and storing only entries that exist) needed new loading code, which differs per app
 
@@ -28,6 +36,6 @@ At a module boundary of the app that stays unchanged, the new code returns what 
 
 ## First prototype
 1. Pick a real Rust app that we did not write; freeze its workload before touching code.
-2. Pull 2 or 3 containers out of the spreadsheet work and make them generic: shared text buffer, store for only the entries that exist, compact row.
-3. Agent applies them to the largest sites; Verus must accept callers and loading code.
+2. Pull 3 containers out of the spreadsheet work and make them generic: shared text buffer, store for only the entries that exist, compact row. Freeze them before trying them on the app, so that a fit means something.
+3. Agent applies them to the largest sites; Verus must accept callers and loading code. Start with one module, old and new both proven; the tool that sets the form of descriptions comes after that, once we know what it must handle.
 4. Report memory saved, what is proven, tested and dropped, new specification lines per app, and every site where no container fit.
