@@ -2,7 +2,7 @@
 (authored by agents)
 
 Code: branch `oak-1proc-iso` of the Servo fork, on top of the commit described in `toplevel_partition.md`.
-Sanity script: `sanity_core.sh` here (16 old + 13 new variants).
+Sanity script: `sanity_core.sh` here (16 old + 13 new variants here; later ones in `redirects.md`).
 
 ## Gap it closes [F]
 - before: a loop is picked by registered domain within a browsing context group
@@ -81,11 +81,8 @@ Sanity script: `sanity_core.sh` here (16 old + 13 new variants).
 - popup refused: `creating_a_new_top_level_traversable` already handled a `None` reply
 
 ## Not closed: need a larger change [F]
-- cross-site redirects
-    - a navigation to a.com that redirects to c.com loads c.com's document in the loop, and with the channels, that were picked for a.com
-    - the loop still has one key, but the key is not the document's site
-    - consequence: with an open redirect on a.com, code of c.com runs in a loop that holds a.com's channels
-    - exists with the setting off too; fix: pick the loop after the response arrives, i.e. navigation fetch outside the script thread
+- cross-site redirects: closed, see `redirects.md`
+    - was: a navigation to a.com that redirects to c.com loaded c.com's document in the loop, and with the channels, picked for a.com
 - script messages to the constellation carry a pipeline id that the sender chooses
     - a compromised loop can speak for another loop's pipeline (navigate it, post messages, start a shared worker in its partition)
     - it does not get another partition's channels that way: pipelines go to a loop bound to their key, popup replies carry no channels

@@ -66,4 +66,25 @@ run "LOOP theorem without the setting" "        loop_holds(new_binding(true, pri
     ensures attempts[i] == attempts[j], attempts[i].0 == private," "        loop_holds(new_binding(false, private), attempts, i),
         loop_holds(new_binding(false, private), attempts, j),
     ensures attempts[i] == attempts[j], attempts[i].0 == private,"
+# navigation: redirects and sandboxed responses (redirects.md)
+run "NAV any URL admitted" "if same_site(claimed, &self.url) { return true; }" "if true { return true; }"
+run "NAV URL of the granted site refused" "(Some(claimed), Some(granted)) => claimed.eq(granted)," "(Some(claimed), Some(granted)) => false,"
+run "NAV sandbox ignored" "let grant = if sandboxed { DocumentGrant::Opaque }
+            else if inherits" "let grant = if inherits"
+run "NAV about:blank gets no site" "else if inherits { DocumentGrant::Inherited(creator) }
+            else { DocumentGrant::Url };" "else { DocumentGrant::Url };"
+run "NAV sandboxed document granted its URL's site" "            DocumentGrant::Inherited(site) => site.as_ref(),
+            DocumentGrant::Opaque => None," "            DocumentGrant::Inherited(site) => site.as_ref(),
+            DocumentGrant::Opaque => self.url.as_ref(),"
+run "NAV redirect from another site accepted" "if !self.admits_url(&from) || to.is_none() { return None; }" "if to.is_none() { return None; }"
+run "NAV redirect to no site accepted" "if !self.admits_url(&from) || to.is_none() { return None; }" "if !self.admits_url(&from) { return None; }"
+run "NAV redirect keeps the first site" "Some(Self::new(sandboxed, false, None, to))" "Some(Self::new(sandboxed, false, None, from))"
+run "NAV redirect ends the sandbox" "Some(Self::new(sandboxed, false, None, to))" "Some(Self::new(false, false, None, to))"
+run "NAV handed over response granted a site" "Some(Self::new(true, false, None, from))" "Some(Self::new(false, false, None, from))"
+run "NAV response of another site handed over" "if !self.admits_url(&from) { return None; }" ""
+run "NAV spec: URL not compared with the grant" "claimed == self.url_spec() || (claimed is Some && claimed == self.granted_spec())" "true"
+run "NAV spec: redirect ends the sandbox" "Some(document_site_spec(self.grant is Opaque, false, None, to))" "Some(document_site_spec(false, false, None, to))"
+run "NAV spec: handed over response keeps the site" "Some(document_site_spec(true, false, None, from))" "Some(document_site_spec(self.grant is Opaque, false, None, from))"
+run "NAV theorem: about:blank with the URL of another site" "        inherits ==> url is None,
+" ""
 rm -rf $T
