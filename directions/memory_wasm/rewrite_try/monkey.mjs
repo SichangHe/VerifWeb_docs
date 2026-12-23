@@ -1,7 +1,8 @@
 /** Random clicking, typing and scrolling with a seed.
  * node monkey.mjs trace SITE FROM TO           run seeds on the original; saves actions and the visible state after each
  * node monkey.mjs check SITE VERSION FROM TO   repeat the saved actions on VERSION; reports every difference in visible state
- *   (VERSION "original" gives the noise floor). Env: N_STEPS (25), JOBS (6), SHOTS=1 (save screenshots of the first difference). */
+ *   (VERSION "original" gives the noise floor). Env: N_STEPS (25), JOBS (6), STRICT=1 (also compare text positions and scroll),
+ * EXPLORE=1 (when tracing, prefer controls not clicked yet), SHOTS=1 (save screenshots of the first difference). */
 import fs from "fs";
 import path from "path";
 import { launch, sleep } from "./mem.mjs";
@@ -10,7 +11,7 @@ import { sites } from "./sites.mjs";
 const nSteps = +(process.env.N_STEPS ?? 25), jobs = +(process.env.JOBS ?? 6);
 const dirOf = (site) => path.join(import.meta.dirname, "data", site);
 const rng = (seed) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-/** What a user can see and act on in the viewport: texts, clickable things (named by label), input values, URL, title, log. */
+/** What a user can see and act on in the viewport: texts, clickable things (named by label), input values, URL, title, log, saved settings. */
 export const observe = (page) => page.evaluate(() => {
   const W = innerWidth, H = innerHeight, norm = (s) => (s ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
   const inView = (r) => r.width > 1 && r.height > 1 && r.x + r.width / 2 >= 0 && r.x + r.width / 2 < W && r.y + r.height / 2 >= 0 && r.y + r.height / 2 < H;
@@ -30,9 +31,9 @@ export const observe = (page) => page.evaluate(() => {
   for (let n; (n = w.nextNode()); ) {
     const t = norm(n.data).replace(/^\d\.\d{3}$/, "<search time>"); if (!t || /^(SCRIPT|STYLE|NOSCRIPT)$/.test(n.parentElement.tagName)) continue;
     rg.selectNodeContents(n); const r = rg.getBoundingClientRect();
-    if (inView(r) && n.parentElement.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && hit(n.parentElement, r)) texts.push({ t, margin: margin(r) });
+    if (inView(r) && n.parentElement.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && hit(n.parentElement, r)) texts.push({ t, margin: margin(r), x: Math.round(r.x), y: Math.round(r.y) });
   }
-  return { url: location.href, title: document.title, targets, texts, log: window.__log.splice(0) };
+  return { url: location.href, title: document.title, targets, texts, scroll: Math.round(scrollY), stored: Object.fromEntries(Object.entries(localStorage).sort()), log: window.__log.splice(0) };
 });
 /** Waits for the page, then observes it. After a copy, also waits for its "copied" notice to expire, since that runs on a timer. */
 const settledState = async (page, st) => {
@@ -40,8 +41,9 @@ const settledState = async (page, st) => {
   if (s.log.some((l) => /copy/.test(l))) { await sleep(4500); await settle(page, st); s = { ...(await observe(page)), log: s.log }; }
   return s;
 };
-const choose = (state, rand, words) => {
+const choose = (state, rand, words, used) => {
   const pick = (a) => a[Math.floor(rand() * a.length)], x = rand();
+  if (process.env.EXPLORE && x > 0.3) { const fresh = state.targets.filter((t) => t.kind !== "text" && !used.has(t.id)), rare = fresh.filter((t) => t.kind === "button"); if (fresh.length) { const id = pick(rare.length ? rare : fresh).id; used.add(id); return { do: "click", id }; } }
   const of = (k) => state.targets.filter((t) => t.kind === k);
   if (x < 0.15) return { do: "scroll", dy: pick([300, 900, 2700, -900]) };
   if (x < 0.22) return { do: "key", key: pick(["Escape", "Enter", "ArrowDown", "Tab"]) };
@@ -55,7 +57,7 @@ const act = async (page, a, state) => {
   const t = state.targets.find((t) => t.id === a.id); if (!t) return false;
   await page.mouse.click(t.x, t.y);
   if (a.do === "type") {
-    if (a.clear) { await page.keyboard.down("Control"); await page.keyboard.press("a"); await page.keyboard.up("Control"); await page.keyboard.press("Backspace"); }
+    if (a.clear) { await page.keyboard.down("Control"); await page.keyboard.press("a"); await page.keyboard.up("Control"); await page.keyboard.press("Backspace"); await sleep(500); }
     await page.keyboard.type(a.text, { delay: 70 });
   }
   return true;
@@ -65,21 +67,27 @@ export const diff = (a, b) => {
   const out = [];
   for (const k of ["url", "title"]) if (a[k] !== b[k]) out.push(`${k}: ${a[k]} | ${b[k]}`);
   if (JSON.stringify(a.log) !== JSON.stringify(b.log)) out.push(`effects: ${JSON.stringify(a.log).slice(0, 300)} | ${JSON.stringify(b.log).slice(0, 300)}`);
+  if (a.stored && JSON.stringify(a.stored) !== JSON.stringify(b.stored)) out.push(`localStorage: ${JSON.stringify(a.stored).slice(0, 300)} | ${JSON.stringify(b.stored).slice(0, 300)}`);
   const bag = (items, id) => { const m = new Map(); for (const i of items) m.set(id(i), [...(m.get(id(i)) ?? []), i]); return m; };
   for (const [what, xs, ys, id] of [["text", a.texts, b.texts, (i) => i.t], ["target", a.targets, b.targets, (i) => i.id.replace(/#\d+$/, "") + (i.value === undefined ? "" : ` = ${i.value}`)]]) {
     const X = bag(xs, id), Y = bag(ys, id);
     for (const [P, Q, sign] of [[X, Y, "missing"], [Y, X, "extra"]]) for (const [k, v] of P) { const n = v.length - (Q.get(k)?.length ?? 0); if (n > 0 && v.filter((i) => i.margin > 24).length >= n && v.length - v.filter((i) => i.margin <= 24).length > (Q.get(k)?.length ?? 0)) out.push(`${sign} ${what}: ${k}`); }
   }
+  if (process.env.STRICT && !out.length) {
+    const X = bag(a.texts, (i) => i.t), Y = bag(b.texts, (i) => i.t);
+    for (const [k, v] of X) v.forEach((i, n) => { const j = Y.get(k)?.[n]; if (j && Y.get(k).length === v.length && Math.hypot(i.x - j.x, i.y - j.y) > 5) out.push(`moved text: ${k} (${i.x},${i.y}) | (${j.x},${j.y})`); });
+    if (Math.abs(a.scroll - b.scroll) > 5) out.push(`scroll: ${a.scroll} | ${b.scroll}`);
+  }
   return out;
 };
 const runTrace = async (site, seed) => {
-  const browser = await launch(), rand = rng(seed);
+  const browser = await launch(), rand = rng(seed), used = new Set();
   try {
     const [page] = await browser.pages(), st = await openSite(page, site, "original");
     await sleep(2500);
     const steps = [{ action: null, state: await settledState(page, st) }];
     while (steps.length <= nSteps) {
-      const prev = steps.at(-1).state, action = choose(prev, rand, sites[site].words);
+      const prev = steps.at(-1).state, action = choose(prev, rand, sites[site].words, used);
       await act(page, action, prev);
       steps.push({ action, state: await settledState(page, st) });
     }

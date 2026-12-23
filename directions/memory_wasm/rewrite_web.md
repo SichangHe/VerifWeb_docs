@@ -7,6 +7,8 @@ Labels: fact = stated by a cited source or measured by us; inference / opinion =
 Tags: [V] = abstract read at the original page; [S] = seen only in a search snippet, re-check before citing.
 Sources retrieved 2026-12-10 by a subagent (web search, arXiv, author PDFs).
 
+First try on 2 real sites (Dec 23): [rewrite_try/README.md](rewrite_try/README.md).
+
 ## Takeaways
 
 1. No found work does the whole loop: rewrite a live site from its fetched JS → check equivalence by automated interaction → report memory saved (fact: none found; Google Scholar was unavailable, see Method)

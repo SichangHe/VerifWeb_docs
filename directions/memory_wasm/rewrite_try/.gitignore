@@ -1,2 +1,8 @@
 data/
 node_modules/
+# generated from the served code by build.mjs, gen.mjs and build.sh
+rewrites/icons-js/data/
+rewrites/icons-rust/pkg/
+rewrites/icons-rust/assets/
+rewrites/icons-rust/catalog.json
+rewrites/icons-rust/app/data/
