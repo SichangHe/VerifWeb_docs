@@ -55,6 +55,8 @@ At a module boundary of the app that stays unchanged, the new code returns what 
 ## Where we stand
 - 2 apps done by hand ([logo catalog](shrink_try.md), [spreadsheet](sheet_app_small/README.md)). We wrote both UIs, and the spreadsheet's rules on callers were partly only read ([PROOF.md](sheet_app_small/PROOF.md)). So neither meets the bar above yet.
 
+- Third app, by others: [Surfer's transaction viewer](surfer_app/README.md), measured but not changed. With 100,000 transactions the parser's data is 98 MB, 23% of the peak page memory the app controls; we estimate a 25% saving, barely over the bar. Weak point: we found no user who reports files that large.
+
 ## First prototype
 1. Pick a real Rust app that we did not write; freeze its workload before touching code.
 2. Pull 3 containers out of our two apps and make them generic: shared text buffer, store for only the entries that exist, and a flat form of nested lists (from the logo catalog). Freeze them before trying them on the app, so that a fit means something.
