@@ -1,0 +1,120 @@
+/** Random clicking, typing and scrolling with a seed.
+ * node monkey.mjs trace SITE FROM TO           run seeds on the original; saves actions and the visible state after each
+ * node monkey.mjs check SITE VERSION FROM TO   repeat the saved actions on VERSION; reports every difference in visible state
+ *   (VERSION "original" gives the noise floor). Env: N_STEPS (25), JOBS (6), SHOTS=1 (save screenshots of the first difference). */
+import fs from "fs";
+import path from "path";
+import { launch, sleep } from "./mem.mjs";
+import { openSite, settle } from "./replay.mjs";
+import { sites } from "./sites.mjs";
+const nSteps = +(process.env.N_STEPS ?? 25), jobs = +(process.env.JOBS ?? 6);
+const dirOf = (site) => path.join(import.meta.dirname, "data", site);
+const rng = (seed) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+/** What a user can see and act on in the viewport: texts, clickable things (named by label), input values, URL, title, log. */
+export const observe = (page) => page.evaluate(() => {
+  const W = innerWidth, H = innerHeight, norm = (s) => (s ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+  const inView = (r) => r.width > 1 && r.height > 1 && r.x + r.width / 2 >= 0 && r.x + r.width / 2 < W && r.y + r.height / 2 >= 0 && r.y + r.height / 2 < H;
+  const margin = (r) => Math.round(Math.min(r.y + r.height / 2, H - r.y - r.height / 2));
+  const hit = (el, r) => { const t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return t && (el.contains(t) || t.contains(el)); };
+  const targets = [], texts = [], count = {};
+  const isInput = (e) => /^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName);
+  for (const el of document.body.querySelectorAll("*")) {
+    if (el.closest("svg") && el.tagName !== "svg") continue;
+    const inp = isInput(el);
+    if (!inp && (getComputedStyle(el).cursor !== "pointer" || (el.parentElement && getComputedStyle(el.parentElement).cursor === "pointer"))) continue;
+    const r = el.getBoundingClientRect(); if (!inView(r) || getComputedStyle(el).visibility === "hidden" || !hit(el, r)) continue;
+    const name = norm(el.getAttribute("aria-label") || el.innerText || el.title || el.placeholder || ""), nth = (count[name] = (count[name] ?? -1) + 1);
+    targets.push({ id: `${name}#${nth}`, kind: inp && !/^(checkbox|radio|button|submit|range|color)$/.test(el.type) ? (el.tagName === "SELECT" ? "select" : "text") : el.closest("a[href]") ? "link" : "button", x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), margin: margin(r), value: inp ? (/checkbox|radio/.test(el.type) ? String(el.checked) : el.value) : undefined });
+  }
+  const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), rg = document.createRange();
+  for (let n; (n = w.nextNode()); ) {
+    const t = norm(n.data).replace(/^\d\.\d{3}$/, "<search time>"); if (!t || /^(SCRIPT|STYLE|NOSCRIPT)$/.test(n.parentElement.tagName)) continue;
+    rg.selectNodeContents(n); const r = rg.getBoundingClientRect();
+    if (inView(r) && n.parentElement.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && hit(n.parentElement, r)) texts.push({ t, margin: margin(r) });
+  }
+  return { url: location.href, title: document.title, targets, texts, log: window.__log.splice(0) };
+});
+/** Waits for the page, then observes it. After a copy, also waits for its "copied" notice to expire, since that runs on a timer. */
+const settledState = async (page, st) => {
+  await settle(page, st); let s = await observe(page);
+  if (s.log.some((l) => /copy/.test(l))) { await sleep(4500); await settle(page, st); s = { ...(await observe(page)), log: s.log }; }
+  return s;
+};
+const choose = (state, rand, words) => {
+  const pick = (a) => a[Math.floor(rand() * a.length)], x = rand();
+  const of = (k) => state.targets.filter((t) => t.kind === k);
+  if (x < 0.15) return { do: "scroll", dy: pick([300, 900, 2700, -900]) };
+  if (x < 0.22) return { do: "key", key: pick(["Escape", "Enter", "ArrowDown", "Tab"]) };
+  if (x < 0.42 && of("text").length) return { do: "type", id: pick(of("text")).id, text: pick(words), clear: rand() < 0.7 };
+  const group = x < 0.85 && of("button").length ? of("button") : state.targets;
+  return group.length ? { do: "click", id: pick(group).id } : { do: "scroll", dy: 300 };
+};
+const act = async (page, a, state) => {
+  if (a.do === "scroll") { await page.mouse.move(640, 600); await page.mouse.wheel({ deltaY: a.dy }); return true; }
+  if (a.do === "key") { await page.keyboard.press(a.key); return true; }
+  const t = state.targets.find((t) => t.id === a.id); if (!t) return false;
+  await page.mouse.click(t.x, t.y);
+  if (a.do === "type") {
+    if (a.clear) { await page.keyboard.down("Control"); await page.keyboard.press("a"); await page.keyboard.up("Control"); await page.keyboard.press("Backspace"); }
+    await page.keyboard.type(a.text, { delay: 70 });
+  }
+  return true;
+};
+/** Differences between two states. Items within 24 px of the viewport's top or bottom may be missing: a one-pixel shift hides them. */
+export const diff = (a, b) => {
+  const out = [];
+  for (const k of ["url", "title"]) if (a[k] !== b[k]) out.push(`${k}: ${a[k]} | ${b[k]}`);
+  if (JSON.stringify(a.log) !== JSON.stringify(b.log)) out.push(`effects: ${JSON.stringify(a.log).slice(0, 300)} | ${JSON.stringify(b.log).slice(0, 300)}`);
+  const bag = (items, id) => { const m = new Map(); for (const i of items) m.set(id(i), [...(m.get(id(i)) ?? []), i]); return m; };
+  for (const [what, xs, ys, id] of [["text", a.texts, b.texts, (i) => i.t], ["target", a.targets, b.targets, (i) => i.id.replace(/#\d+$/, "") + (i.value === undefined ? "" : ` = ${i.value}`)]]) {
+    const X = bag(xs, id), Y = bag(ys, id);
+    for (const [P, Q, sign] of [[X, Y, "missing"], [Y, X, "extra"]]) for (const [k, v] of P) { const n = v.length - (Q.get(k)?.length ?? 0); if (n > 0 && v.filter((i) => i.margin > 24).length >= n && v.length - v.filter((i) => i.margin <= 24).length > (Q.get(k)?.length ?? 0)) out.push(`${sign} ${what}: ${k}`); }
+  }
+  return out;
+};
+const runTrace = async (site, seed) => {
+  const browser = await launch(), rand = rng(seed);
+  try {
+    const [page] = await browser.pages(), st = await openSite(page, site, "original");
+    await sleep(2500);
+    const steps = [{ action: null, state: await settledState(page, st) }];
+    while (steps.length <= nSteps) {
+      const prev = steps.at(-1).state, action = choose(prev, rand, sites[site].words);
+      await act(page, action, prev);
+      steps.push({ action, state: await settledState(page, st) });
+    }
+    fs.mkdirSync(path.join(dirOf(site), "traces"), { recursive: true });
+    fs.writeFileSync(path.join(dirOf(site), "traces", `${seed}.json`), JSON.stringify({ site, seed, steps }));
+    return { seed, n_steps: nSteps, errors: [...st.errors] };
+  } finally { await browser.close(); }
+};
+const runCheck = async (site, version, seed) => {
+  const { steps } = JSON.parse(fs.readFileSync(path.join(dirOf(site), "traces", `${seed}.json`)));
+  const browser = await launch();
+  try {
+    const [page] = await browser.pages(), st = await openSite(page, site, version);
+    let prev = null, n_same = 0;
+    for (const [i, s] of steps.entries()) {
+      const acted = s.action ? await act(page, s.action, prev) : true;
+      if (!s.action) await sleep(2500);
+      prev = await settledState(page, st);
+      let d = acted ? diff(s.state, prev) : [`cannot do: ${s.action.id}`];
+      for (let k = 0; k < 4 && d.length && acted; k++) { await sleep(400); const log = prev.log; prev = await observe(page); prev.log = [...log, ...prev.log]; d = diff(s.state, prev); }
+      if (d.length) {
+        if (process.env.SHOTS) await page.screenshot({ path: path.join(dirOf(site), `${version}-${seed}.png`) });
+        return { seed, n_same, n_steps: steps.length, actions: steps.slice(1, i + 1).map((x) => x.action), diff: d.slice(0, 12), live: st.live.map((k) => k.slice(0, 200)), errors: [...st.errors] };
+      }
+      n_same++;
+    }
+    return { seed, n_same, n_steps: steps.length, live: st.live.map((k) => k.slice(0, 200)), errors: [...st.errors] };
+  } finally { await browser.close(); }
+};
+export const replayActions = async (page, st, site, seed) => {
+  for (const s of JSON.parse(fs.readFileSync(path.join(dirOf(site), "traces", `${seed}.json`))).steps.slice(1)) { await act(page, s.action, await observe(page)); await settle(page, st); }
+};
+if (process.argv[1] === import.meta.filename) {
+  const [cmd, site, ...rest] = process.argv.slice(2), [from, to] = rest.slice(-2).map(Number);
+  const seeds = Array.from({ length: to - from + 1 }, (_, i) => from + i), res = [];
+  await Promise.all(Array.from({ length: jobs }, async () => { for (let s; (s = seeds.shift()) !== undefined; ) { const r = await (cmd === "trace" ? runTrace(site, s) : runCheck(site, rest[0], s)).catch((e) => ({ seed: s, n_same: 0, n_steps: 1, crash: String(e.stack).slice(0, 400) })); res.push(r); if (r.diff || r.crash || r.errors.length || r.live?.length) console.log(JSON.stringify(r)); } }));
+  if (cmd === "check") console.log(`runs fully the same: ${res.filter((r) => !r.diff && !r.crash).length}/${res.length}; steps the same before the first difference: ${res.reduce((s, r) => s + r.n_same, 0)}/${res.reduce((s, r) => s + r.n_steps, 0)}`);
+}
