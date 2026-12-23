@@ -1,0 +1,33 @@
+# Automatic memory shrinking with proofs: the design we chose
+(authored by agents unless marked 🧑)
+
+🧑 Dec 8 (dictated): "Convert a web app written in Rust. [...] And, automatically compress that. Memory usage. [...] And then we formally verify that. The memory optimized app. Does the same as the original app."
+
+## Decision (panel of 3 agents, Dec 23)
+- **Question:** should an agent write a new proof for every app, or should a tool apply fixed rules that are proven once?
+- **Choice:** both, split like this (all 3 judges, after one exchange of reasons).
+  - **Proven once:** a few space-saving containers, each proven to answer like the ordinary container it replaces, as long as the program follows stated rules ("only add entries in rising order").
+  - **Per app:** a heap profile ranks where memory goes. An untrusted agent puts containers there and may rewrite the code that loads the data.
+  - **Accepted only if proven:** Verus must show that this app follows each container's rules, and that new loading code builds the same data as the old for every allowed input. Anything unproven is dropped and never counted.
+- **Strongest objection:** this may be textbook containers plus a profiler, a small step past Dargent and object inlining. It is new only if the same containers and their rules carry over to 3 or more apps we did not write.
+
+Why not one of the two alone
+- a proof per app only: nothing learned on one app helps the next
+- fixed rules only: the largest saving in the spreadsheet (138 of 356 MB: reading the input as a stream, and storing only entries that exist) needed new loading code, which differs per app
+
+## What would be claimed
+At a module boundary of the app that stays unchanged, the new code returns what the old code returned. Not claimed: the UI, speed, memory use, running out of memory, or anything outside the boundary; those are measured or tested, and reports say which.
+
+## What would end this direction (set before trying a third app)
+- on 3 apps written by others, the proven changes save under 20% of the memory the app itself controls (page memory minus an empty page), or
+- most of the saving needs containers or rules made for that one app
+- comparison to report each time: the same agent, free to change anything without proof
+
+## Where we stand
+- 2 apps done by hand ([logo catalog](shrink_try.md), [spreadsheet](sheet_app_small/README.md)). We wrote both UIs, and the spreadsheet's rules on callers were partly only read ([PROOF.md](sheet_app_small/PROOF.md)). So neither meets the bar above yet.
+
+## First prototype
+1. Pick a real Rust app that we did not write; freeze its workload before touching code.
+2. Pull 2 or 3 containers out of the spreadsheet work and make them generic: shared text buffer, store for only the entries that exist, compact row.
+3. Agent applies them to the largest sites; Verus must accept callers and loading code.
+4. Report memory saved, what is proven, tested and dropped, new specification lines per app, and every site where no container fit.
