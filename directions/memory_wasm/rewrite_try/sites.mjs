@@ -24,7 +24,7 @@ export const sites = {
     api: /api\.nextgen|contributions\.guardianapis|guardianapis\.com|\.json/,
     key: (r) => `${r.method()} ${r.url()}`,
     words: ["climate", "football", "a", "ukraine war", "zzqqxx"],
-    varies: "(?<=pageViewId(%22|\")(%3A|:)(%22|\"))\\w+",
+    varies: "(?<=REFPVID=|[pP]age[vV]iewId(%22|\")(%3A|:)(%22|\"))\\w+",
   },
   xe: {
     url: "https://www.xe.com/currencyconverter/", onePage: "^/currencyconverter/", t0: 1798058400000,
