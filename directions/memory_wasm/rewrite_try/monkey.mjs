@@ -2,21 +2,34 @@
  * node monkey.mjs trace SITE FROM TO           run seeds on the original; saves actions and the visible state after each
  * node monkey.mjs check SITE VERSION FROM TO   repeat the saved actions on VERSION; reports every difference in visible state
  *   (VERSION "original" gives the noise floor). Env: N_STEPS (25), JOBS (6), STRICT=1 (also compare text positions and scroll),
- * EXPLORE=1 (when tracing, prefer controls not clicked yet), SHOTS=1 (save screenshots of the first difference). */
+ * One-page sites scroll more, and every fifth seed ends with a sweep from top to bottom, since most of a long page is out of view.
+ * EXPLORE=1 (when tracing, prefer controls not clicked yet), SHOTS=1 (save a screenshot and both states at the first difference). */
 import fs from "fs";
 import path from "path";
 import { launch, sleep } from "./mem.mjs";
-import { openSite, settle } from "./replay.mjs";
+import { backIfLeft, openSite, settle } from "./replay.mjs";
 import { sites } from "./sites.mjs";
 const nSteps = +(process.env.N_STEPS ?? 25), jobs = +(process.env.JOBS ?? 6);
 const dirOf = (site) => path.join(import.meta.dirname, "data", site);
 const rng = (seed) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 /** What a user can see and act on in the viewport: texts, clickable things (named by label), input values, URL, title, log, saved settings. */
 export const observe = (page) => page.evaluate(() => {
-  const W = innerWidth, H = innerHeight, norm = (s) => (s ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+  const W = innerWidth, H = innerHeight, norm = (s) => { s = (s ?? "").replace(/\s+/g, " ").trim(); return (window.__varies ? s.replace(window.__varies, "<varies>") : s).slice(0, 120); };
   const inView = (r) => r.width > 1 && r.height > 1 && r.x + r.width / 2 >= 0 && r.x + r.width / 2 < W && r.y + r.height / 2 >= 0 && r.y + r.height / 2 < H;
   const margin = (r) => Math.round(Math.min(r.y + r.height / 2, H - r.y - r.height / 2));
   const hit = (el, r) => { const t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return t && (el.contains(t) || t.contains(el)); };
+  /** Whether text of `el` shows through what lies on top of it, e.g. a transparent link that covers a whole article card.
+   * Only for one-page sites: the traces of the first two sites were recorded without this rule. */
+  const paints = (e) => { const s = getComputedStyle(e); return +s.opacity > 0 && (/^(IMG|VIDEO|CANVAS|IFRAME|PICTURE|svg)$/.test(e.tagName) || s.backgroundImage !== "none" || !/^(transparent|rgba\(.*, 0\))$/.test(s.backgroundColor)); };
+  const shows = (el, r) => {
+    if (hit(el, r)) return true;
+    if (!window.__seeThrough) return false;
+    for (const t of document.elementsFromPoint(r.x + r.width / 2, r.y + r.height / 2)) { if (el.contains(t) || t.contains(el)) return true; if (paints(t)) return false; }
+    return false;
+  };
+  /** Text inside an endlessly repeating animation depends on the moment of looking, so it is not compared. */
+  const looping = window.__seeThrough ? document.getAnimations().filter((a) => a.effect?.getTiming().iterations === Infinity).map((a) => a.effect.target).filter(Boolean) : [];
+  const inLoop = (el) => looping.some((e) => (e.closest("svg") ?? e).contains(el));
   const targets = [], texts = [], count = {};
   const isInput = (e) => /^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName);
   for (const el of document.body.querySelectorAll("*")) {
@@ -29,20 +42,22 @@ export const observe = (page) => page.evaluate(() => {
   }
   const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), rg = document.createRange();
   for (let n; (n = w.nextNode()); ) {
-    const t = norm(n.data).replace(/^\d\.\d{3}$/, "<search time>"); if (!t || /^(SCRIPT|STYLE|NOSCRIPT)$/.test(n.parentElement.tagName)) continue;
+    const t = norm(n.data).replace(/^\d\.\d{3}$/, "<search time>"); if (!t || /^(SCRIPT|STYLE|NOSCRIPT)$/.test(n.parentElement.tagName) || inLoop(n.parentElement)) continue;
     rg.selectNodeContents(n); const r = rg.getBoundingClientRect();
-    if (inView(r) && n.parentElement.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && hit(n.parentElement, r)) texts.push({ t, margin: margin(r), x: Math.round(r.x), y: Math.round(r.y) });
+    if (inView(r) && n.parentElement.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && shows(n.parentElement, r)) texts.push({ t, margin: margin(r), x: Math.round(r.x), y: Math.round(r.y) });
   }
-  return { url: location.href, title: document.title, targets, texts, scroll: Math.round(scrollY), stored: Object.fromEntries(Object.entries(localStorage).sort()), log: window.__log.splice(0) };
+  return { url: location.href, title: document.title, targets, texts, scroll: Math.round(scrollY), stored: Object.fromEntries(Object.entries(localStorage).filter(([k]) => !window.__privateKeys?.test(k)).sort()), log: window.__log.splice(0) };
 });
 /** Waits for the page, then observes it. After a copy, also waits for its "copied" notice to expire, since that runs on a timer. */
-const settledState = async (page, st) => {
+const settledState = async (page, st, site) => {
   await settle(page, st); let s = await observe(page);
   if (s.log.some((l) => /copy/.test(l))) { await sleep(4500); await settle(page, st); s = { ...(await observe(page)), log: s.log }; }
+  if (await backIfLeft(page, site, s.log)) { await sleep(1500); await settle(page, st); s = { ...(await observe(page)), log: s.log }; }
   return s;
 };
-const choose = (state, rand, words, used) => {
+const choose = (state, rand, { words, onePage }, used) => {
   const pick = (a) => a[Math.floor(rand() * a.length)], x = rand();
+  if (onePage && rand() < 0.15) return { do: "scroll", dy: pick([900, 2700, 6000, -6000]) };
   if (process.env.EXPLORE && x > 0.3) { const fresh = state.targets.filter((t) => t.kind !== "text" && !used.has(t.id)), rare = fresh.filter((t) => t.kind === "button"); if (fresh.length) { const id = pick(rare.length ? rare : fresh).id; used.add(id); return { do: "click", id }; } }
   const of = (k) => state.targets.filter((t) => t.kind === k);
   if (x < 0.15) return { do: "scroll", dy: pick([300, 900, 2700, -900]) };
@@ -51,7 +66,7 @@ const choose = (state, rand, words, used) => {
   const group = x < 0.85 && of("button").length ? of("button") : state.targets;
   return group.length ? { do: "click", id: pick(group).id } : { do: "scroll", dy: 300 };
 };
-const act = async (page, a, state) => {
+export const act = async (page, a, state) => {
   if (a.do === "scroll") { await page.mouse.move(640, 600); await page.mouse.wheel({ deltaY: a.dy }); return true; }
   if (a.do === "key") { await page.keyboard.press(a.key); return true; }
   const t = state.targets.find((t) => t.id === a.id); if (!t) return false;
@@ -85,15 +100,16 @@ const runTrace = async (site, seed) => {
   try {
     const [page] = await browser.pages(), st = await openSite(page, site, "original");
     await sleep(2500);
-    const steps = [{ action: null, state: await settledState(page, st) }];
-    while (steps.length <= nSteps) {
-      const prev = steps.at(-1).state, action = choose(prev, rand, sites[site].words, used);
-      await act(page, action, prev);
-      steps.push({ action, state: await settledState(page, st) });
+    const steps = [{ action: null, state: await settledState(page, st, site) }];
+    const step = async (action) => { const prev = steps.at(-1).state; await act(page, action, prev); steps.push({ action, state: await settledState(page, st, site) }); };
+    while (steps.length <= nSteps) await step(choose(steps.at(-1).state, rand, sites[site], used));
+    if (sites[site].onePage && seed % 5 === 0) {
+      await step({ do: "scroll", dy: -100000 });
+      for (let y = -1; steps.at(-1).state.scroll > y; ) { y = steps.at(-1).state.scroll; await step({ do: "scroll", dy: 800 }); }
     }
     fs.mkdirSync(path.join(dirOf(site), "traces"), { recursive: true });
     fs.writeFileSync(path.join(dirOf(site), "traces", `${seed}.json`), JSON.stringify({ site, seed, steps }));
-    return { seed, n_steps: nSteps, errors: [...st.errors] };
+    return { seed, n_steps: steps.length - 1, errors: [...st.errors] };
   } finally { await browser.close(); }
 };
 const runCheck = async (site, version, seed) => {
@@ -105,11 +121,11 @@ const runCheck = async (site, version, seed) => {
     for (const [i, s] of steps.entries()) {
       const acted = s.action ? await act(page, s.action, prev) : true;
       if (!s.action) await sleep(2500);
-      prev = await settledState(page, st);
+      prev = await settledState(page, st, site);
       let d = acted ? diff(s.state, prev) : [`cannot do: ${s.action.id}`];
       for (let k = 0; k < 4 && d.length && acted; k++) { await sleep(400); const log = prev.log; prev = await observe(page); prev.log = [...log, ...prev.log]; d = diff(s.state, prev); }
       if (d.length) {
-        if (process.env.SHOTS) await page.screenshot({ path: path.join(dirOf(site), `${version}-${seed}.png`) });
+        if (process.env.SHOTS) { const out = path.join(dirOf(site), `${version}-${seed}`); await page.screenshot({ path: out + ".png" }); fs.writeFileSync(out + ".json", JSON.stringify({ step: i, want: s.state, got: prev })); }
         return { seed, n_same, n_steps: steps.length, actions: steps.slice(1, i + 1).map((x) => x.action), diff: d.slice(0, 12), live: st.live.map((k) => k.slice(0, 200)), errors: [...st.errors] };
       }
       n_same++;
@@ -118,7 +134,7 @@ const runCheck = async (site, version, seed) => {
   } finally { await browser.close(); }
 };
 export const replayActions = async (page, st, site, seed) => {
-  for (const s of JSON.parse(fs.readFileSync(path.join(dirOf(site), "traces", `${seed}.json`))).steps.slice(1)) { await act(page, s.action, await observe(page)); await settle(page, st); }
+  for (const s of JSON.parse(fs.readFileSync(path.join(dirOf(site), "traces", `${seed}.json`))).steps.slice(1)) { await act(page, s.action, await observe(page)); await settle(page, st); if (await backIfLeft(page, site, s.state.log)) await settle(page, st); }
 };
 if (process.argv[1] === import.meta.filename) {
   const [cmd, site, ...rest] = process.argv.slice(2), [from, to] = rest.slice(-2).map(Number);

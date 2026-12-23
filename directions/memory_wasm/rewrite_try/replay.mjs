@@ -14,9 +14,12 @@ export const recording = (site) => {
     put: (key, r) => { const f = file(key); fs.writeFileSync(f, r.body); fs.writeFileSync(f + ".json", JSON.stringify({ key, status: r.status, headers: r.headers })); },
   };
 };
-/** Fixes the clock's start and the random seed; logs copies, opened links and downloads instead of doing them. */
-const pageSetup = (origin) => {
-  const t0 = 1798000000000, real0 = performance.timeOrigin, D = Date;
+/** Fixes the clock's start and the random seed; logs copies, opened links and downloads instead of doing them.
+ * With `onePage`, going to an address out of scope is stopped: a clicked link is logged as "open", as if opened in a new tab; when the page's
+ * own code goes there it is logged as "leave", and the harness then opens the start page again, see `backIfLeft`. */
+const pageSetup = (origin, { t0 = 1798000000000, onePage, varies, privateKeys }) => {
+  window.__varies = varies && new RegExp(varies, "g"); window.__seeThrough = !!onePage; window.__privateKeys = privateKeys && new RegExp(privateKeys);
+  const real0 = performance.timeOrigin, D = Date;
   const now = () => t0 + (D.now() - real0);
   window.Date = class extends D { constructor(...a) { a.length ? super(...a) : super(now()); } static now() { return now(); } };
   let s = 42; Math.random = () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
@@ -28,6 +31,14 @@ const pageSetup = (origin) => {
   HTMLAnchorElement.prototype.click = function () { this.hasAttribute("download") ? log.push("download " + this.download) : click.call(this); };
   const dispatch = EventTarget.prototype.dispatchEvent;
   HTMLAnchorElement.prototype.dispatchEvent = function (e) { return e.type === "click" && this.hasAttribute("download") ? !!log.push("download " + this.download) : dispatch.call(this, e); };
+  if (onePage) {
+    const leaves = (u) => { u = new URL(u, location); return u.origin !== origin || !new RegExp(onePage).test(u.pathname); };
+    window.addEventListener("click", (e) => {
+      const a = e.composedPath().find((n) => n.tagName === "A" && n.href);
+      if (a && /^http/.test(a.href) && !a.hasAttribute("download") && leaves(a.href)) { e.preventDefault(); e.stopImmediatePropagation(); log.push("open " + a.href); }
+    }, true);
+    navigation.addEventListener("navigate", (e) => { if (e.cancelable && leaves(e.destination.url)) { e.preventDefault(); log.push("leave " + e.destination.url); } });
+  }
   window.addEventListener("click", (e) => {
     const a = e.composedPath().find((n) => n.tagName === "A" && n.href);
     if (!a || e.defaultPrevented) return;
@@ -46,12 +57,12 @@ const dropBodies = async (page) => {
   await page._client().send("Network.enable");
 };
 /** Opens `site` in `page`. version "original" serves the recorded site; any other name serves files of rewrites/NAME first.
- * Returns the API requests made, and those that the recording lacked (fetched live and then kept). */
+ * Returns the API requests made, those that the recording lacked (fetched live and then kept), and `files`: address -> what was sent for it. */
 export const openSite = async (page, site, version) => {
   const S = sites[site], origin = new URL(S.url).origin, rec = recording(site), own = version === "original" ? null : path.join(here, "rewrites", version);
-  const st = { api: [], live: [], errors: new Set(), n_inflight: 0 };
+  const st = { api: [], live: [], errors: new Set(), n_inflight: 0, files: new Map() };
   page.on("pageerror", (e) => st.errors.add(String(e).slice(0, 300)));
-  await page.evaluateOnNewDocument(pageSetup, origin);
+  await page.evaluateOnNewDocument(pageSetup, origin, { t0: S.t0, onePage: S.onePage, varies: S.varies, privateKeys: S.privateKeys });
   await page.setRequestInterception(true);
   if (!process.env.KEEP_BODIES) await dropBodies(page);
   page.on("request", async (r) => {
@@ -61,7 +72,10 @@ export const openSite = async (page, site, version) => {
     if (r.isNavigationRequest() && r.frame() === page.mainFrame() && !url.startsWith(origin)) return r.abort();
     if (own && url.startsWith(origin)) {
       const p = r.isNavigationRequest() ? "index.html" : decodeURIComponent(new URL(url).pathname).slice(1), f = path.join(own, p);
-      if (f.startsWith(own) && fs.existsSync(f) && fs.statSync(f).isFile()) return r.respond({ status: 200, contentType: types[p.split(".").pop()] ?? types.bin, body: fs.readFileSync(f) });
+      if (f.startsWith(own) && fs.existsSync(f) && fs.statSync(f).isFile()) {
+        const body = fs.readFileSync(f), contentType = types[p.split(".").pop()] ?? types.bin;
+        st.files.set(url, { kind: r.resourceType(), contentType, body }); return r.respond({ status: 200, contentType, body });
+      }
     }
     const key = S.key(r); if (S.api.test(url)) st.api.push(key);
     st.n_inflight++;
@@ -74,6 +88,7 @@ export const openSite = async (page, site, version) => {
         a = { status: l.status, headers: Object.fromEntries([...l.headers].filter(([k]) => /^(content-type|access-control-.*)$/.test(k))), body: Buffer.from(await l.arrayBuffer()) };
         if (l.status < 500 && l.status !== 429) rec.put(key, a);
       }
+      st.files.set(key, { kind: r.resourceType(), contentType: a.headers["content-type"] ?? "", body: a.body });
       await r.respond({ status: a.status, headers: a.headers, body: a.body });
     } catch (e) { st.errors.add(`${key.slice(0, 200)}: ${e}`); await r.abort().catch(() => {}); }
     st.n_inflight--;
@@ -81,6 +96,8 @@ export const openSite = async (page, site, version) => {
   await page.goto(S.url, { waitUntil: "load" });
   return st;
 };
+/** Opens the start page again if the last action's `log` says that the page's code went to another page. */
+export const backIfLeft = async (page, site, log) => log.some((l) => l.startsWith("leave ")) && !!(await page.goto(sites[site].url, { waitUntil: "load" }));
 /** Waits until nothing is loading and the DOM has not changed for 700 ms (at most 8 s). */
 export const settle = async (page, st) => {
   await sleep(150);
