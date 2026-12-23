@@ -46,7 +46,7 @@ export const observe = (page) => page.evaluate(() => {
     rg.selectNodeContents(n); const r = rg.getBoundingClientRect();
     if (inView(r) && n.parentElement.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && shows(n.parentElement, r)) texts.push({ t, margin: margin(r), x: Math.round(r.x), y: Math.round(r.y) });
   }
-  return { url: location.href, title: document.title, targets, texts, scroll: Math.round(scrollY), stored: Object.fromEntries(Object.entries(localStorage).filter(([k]) => !window.__privateKeys?.test(k)).sort()), log: window.__log.splice(0) };
+  return { url: location.href, title: document.title, targets, texts, scroll: Math.round(scrollY), stored: Object.fromEntries(Object.entries(localStorage).filter(([k]) => !window.__privateKeys?.test(k)).sort()), log: window.__log.splice(0).map((l) => (window.__varies ? l.replace(window.__varies, "<varies>") : l)) };
 });
 /** Waits for the page, then observes it. After a copy, also waits for its "copied" notice to expire, since that runs on a timer. */
 const settledState = async (page, st, site) => {

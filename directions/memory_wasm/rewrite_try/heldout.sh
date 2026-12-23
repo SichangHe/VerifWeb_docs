@@ -1,5 +1,9 @@
 #!/bin/sh
-# ./heldout.sh SITE FROM VERSION...: records 10 plain and 10 exploring unseen seeds on the original (once), then checks each version, normal and strict.
-. ./env.sh; site=$1 a=$2; shift 2; b=$((a+9)) c=$((a+10)) d=$((a+19)); export JOBS=10 SHOTS=1
-[ -e data/$site/traces/$d.json ] || { node monkey.mjs trace $site $a $b; EXPLORE=1 node monkey.mjs trace $site $c $d; } > data/$site/heldout-$a-trace.txt 2>&1
-for v in "$@"; do for m in "" 1; do STRICT=$m node monkey.mjs check $site $v $a $d > data/$site/heldout-$a-$v-strict$m.txt 2>&1; echo "$v strict=$m $(tail -1 data/$site/heldout-$a-$v-strict$m.txt)"; done; done
+# ./heldout.sh SITE FROM VERSION...: records 10 plain and 10 exploring unseen seeds on the original (once), then checks them on each VERSION (STRICT).
+# Every seed is its own turn in the queue of one.sh; seeds that already have a result are skipped, so it can be stopped and started again.
+site=$1 a=$2; shift 2; out=data/$site/heldout; mkdir -p "$out"
+for i in $(seq "$a" $((a+19))); do
+  [ -e "data/$site/traces/$i.json" ] || EXPLORE=$([ "$i" -ge $((a+10)) ] && echo 1) ./one.sh node monkey.mjs trace "$site" "$i" "$i" >> "$out/trace.txt" 2>&1
+  for v in "$@"; do [ -s "$out/$v-$i.txt" ] || { STRICT=1 SHOTS=1 ./one.sh node monkey.mjs check "$site" "$v" "$i" "$i" 2>/dev/null > "$out/$v-$i.tmp"; mv "$out/$v-$i.tmp" "$out/$v-$i.txt"; }; done
+done
+for v in "$@"; do echo "$v: $(cat "$out/$v"-*.txt | grep -c 'same: 1/1') of 20 runs the same"; done

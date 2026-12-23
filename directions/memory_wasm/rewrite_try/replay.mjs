@@ -51,7 +51,7 @@ const pageSetup = (origin, { t0 = 1798000000000, onePage, varies, privateKeys })
 };
 /** Stops DevTools from keeping a copy of every downloaded file in the page's own process, where it would count as the site's memory.
  * Patches the session class, so it also covers the sessions Puppeteer opens for workers. */
-const dropBodies = async (page) => {
+export const dropBodies = async (page) => {
   const limits = { maxTotalBufferSize: 1, maxResourceBufferSize: 1 }, proto = Object.getPrototypeOf(page._client()), send = proto.send;
   if (!proto.dropsBodies) { proto.dropsBodies = true; proto.send = function (method, params, options) { return send.call(this, method, method === "Network.enable" ? { ...params, ...limits } : params, options); }; }
   await page._client().send("Network.enable");
@@ -83,7 +83,7 @@ export const openSite = async (page, site, version) => {
       let a = rec.get(key);
       if (!a) {
         st.live.push(key);
-        const { host, "content-length": _, ...h } = r.headers();
+        const { host, "content-length": _, range, ...h } = r.headers(); // whole files, since a recorded part would not play
         const l = await fetch(url, { method: r.method(), headers: h, body: r.postData(), signal: AbortSignal.timeout(20000) });
         a = { status: l.status, headers: Object.fromEntries([...l.headers].filter(([k]) => /^(content-type|access-control-.*)$/.test(k))), body: Buffer.from(await l.arrayBuffer()) };
         if (l.status < 500 && l.status !== 429) rec.put(key, a);

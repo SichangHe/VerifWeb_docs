@@ -1,4 +1,4 @@
-/** node memory.mjs SITE VERSION N_REPEATS -> median memory of VERSION right after loading and after use (repeat i replays trace i).
+/** node memory.mjs SITE VERSION N_REPEATS -> median memory of VERSION right after loading and after use (repeat i replays trace FROM + i; env FROM is 0 if unset).
  * VERSION "blank" loads an empty page: the browser's own cost, which no rewrite can remove. */
 import { launch, measure } from "./mem.mjs";
 import { openSite, settle } from "./replay.mjs";
@@ -13,7 +13,7 @@ for (let i = 0; i < +n; i++) {
     if (version === "blank") r.load = await measure(browser, page);
     else {
       const st = await openSite(page, site, version); await settle(page, st); r.load = await measure(browser, page);
-      await replayActions(page, st, site, i); r.used = await measure(browser, page);
+      await replayActions(page, st, site, +(process.env.FROM ?? 0) + i); r.used = await measure(browser, page);
     }
     runs.push(r);
   } finally { await browser.close(); }

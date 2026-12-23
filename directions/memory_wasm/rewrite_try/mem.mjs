@@ -25,3 +25,8 @@ export const measure = async (browser, page) => {
   await cdp.detach(); await b.detach();
   return { n_renderers: pids.length, anon, anon_all, shmem_all, js_heap: heap.usedSize, dom_nodes: nodes };
 };
+/** Processor time used so far by the busiest renderer (Chrome also keeps a spare blank one). */
+export const cpuMs = async (browser) => {
+  const b = await browser.target().createCDPSession(), { processInfo } = await b.send("SystemInfo.getProcessInfo"); await b.detach();
+  return Math.max(...processInfo.filter((p) => p.type === "renderer").map((p) => { const f = fs.readFileSync(`/proc/${p.id}/stat`, "utf8").split(") ").pop().split(" "); return (+f[11] + +f[12]) * 10; }));
+};
