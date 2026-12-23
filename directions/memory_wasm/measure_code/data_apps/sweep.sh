@@ -1,4 +1,6 @@
 #!/bin/bash
+# On hold: nothing bounds the memory, CPU or disk of the whole sweep. Conditions for running it: resource_usage.md at the repo root.
+echo 'sweep.sh is on hold, see resource_usage.md' >&2; exit 1
 cd /hdd1/sichangheagent/vl_memory_data
 export PORT=18731
 (cd site && exec python3 -m http.server $PORT >/dev/null 2>&1) & srv=$!
