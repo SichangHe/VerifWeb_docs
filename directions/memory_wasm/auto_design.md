@@ -36,6 +36,6 @@ At a module boundary of the app that stays unchanged, the new code returns what 
 
 ## First prototype
 1. Pick a real Rust app that we did not write; freeze its workload before touching code.
-2. Pull 3 containers out of the spreadsheet work and make them generic: shared text buffer, store for only the entries that exist, compact row. Freeze them before trying them on the app, so that a fit means something.
+2. Pull 3 containers out of our two apps and make them generic: shared text buffer, store for only the entries that exist, and a flat form of nested lists (from the logo catalog). Freeze them before trying them on the app, so that a fit means something.
 3. Agent applies them to the largest sites; Verus must accept callers and loading code. Start with one module, old and new both proven; the tool that sets the form of descriptions comes after that, once we know what it must handle.
 4. Report memory saved, what is proven, tested and dropped, new specification lines per app, and every site where no container fit.
