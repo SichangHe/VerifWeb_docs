@@ -9,6 +9,8 @@ tmp=$(mktemp -d /tmp/icons-rust-small-XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 cp -r "$orig/app" "$tmp/app"
 cp "$here"/app/src/*.rs "$tmp/app/src/"
+# The verified files use the `verus!` macro, which erases to plain Rust; the original app does not depend on vstd.
+cat "$here/app/vstd.toml" >> "$tmp/app/Cargo.toml"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$tmp/target}"
 (cd "$tmp/app" && cargo build --release --target wasm32-unknown-unknown)
 rm -rf "$here/pkg" "$here/assets"

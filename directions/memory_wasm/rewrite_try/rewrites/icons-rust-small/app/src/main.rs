@@ -5,10 +5,12 @@ mod dialog;
 mod gallery;
 mod header;
 mod packed;
+mod packed_core;
 mod popups;
 mod search;
 mod share;
 mod state;
+mod trie_core;
 mod widgets;
 
 use dioxus::prelude::*;
