@@ -1,7 +1,7 @@
 # Servo: many tabs in one process, verified isolation
 (authored by agents unless marked 🧑)
 
-Warning (Dec 23): an independent review found that the isolation claims below did not hold for a compromised script thread. The holes it found now have fixes with tests, but the fixes are unfinished and not re-reviewed, so do not rely on the claims yet. See `review_fixes.md`.
+Warning (Dec 23): an independent review found that the isolation claims below did not hold for a compromised script thread. The holes it found now have fixes, and the other channels of script threads were audited, but nobody has reviewed that again. Known gaps remain. So do not rely on the claims yet. See `review_fixes.md` and `script_senders.md`.
 
 🧑 Goal (Dec 8): "Make servo use single processes. To. Serve multiple browser tabs. And, formally verify that all the crucial parts are correctly isolated."
 Details: `servo_boundaries.md` (code reading, Servo commit c15869a, Dec 2026), `prior_work.md` (new prior work; earlier: `../vlm41_shareproc/`). [F] fact with pointer there, [I] inference.
@@ -16,7 +16,12 @@ Details: `servo_boundaries.md` (code reading, Servo commit c15869a, Dec 2026), `
 - [F] no prior Rust browser with machine-checked noninterference; Quark (Coq, 2012) proves tab noninterference but relies on OS processes
 
 ## Scope of the claim [I]
-- proved: logic-level isolation; a tab's requests can only reach state keyed by its own (top-level site, origin, webview, private flag)
+- threat: a compromised script thread that sends any message on the channels it holds, but stays memory-safe
+- proved: decision logic only. Given correct grants, a request on a network or web storage channel gets state only of the (top-level site, site) that the constellation granted to that channel
+  - by site, not origin: a.example.com can reach the data of b.example.com
+  - one loop holds one such partition only with the preference `site_isolation_split_event_loops_by_top_level`, which is off by default. Otherwise it can hold several of one site
+  - not partitioned by top-level site: IndexedDB, Cache API, image cache, `BroadcastChannel`, service workers
+- tested or read, not proved: that Servo grants correctly, reduces each message to the right claims, and uses only the state it was given; the channels in `script_senders.md`
 - trusted: SpiderMonkey (C++), script/dom, webrender, Rust type safety
 - excluded: Spectre/timing; Mozilla chose processes (Fission) for this reason
 
@@ -49,4 +54,6 @@ Details: `servo_boundaries.md` (code reading, Servo commit c15869a, Dec 2026), `
 - `toplevel_partition.md`: partition key is now (top-level site, frame site) for cookies, HTTP cache, web storage; per-pipeline channels granted by the constellation; Verus 18 verified, 0 errors; 16 sanity variants fail; storage and net partition tests pass, incl. iframe under two top-level sites; open judgment call: event loops per (top, site) for compromised-thread isolation (breaks web compat)
 - `loop_split.md`: preference (default off) that keys event loops by (top-level site, site), so all channels a loop holds are of one partition; Verus 33 verified, 0 errors; 29 sanity variants fail; page-level tests pass; third-party iframes lose popups; open: script messages to the constellation are not authenticated
 - `redirects.md`: a cross-site redirect or CSP-sandboxed response moves to a new pipeline with the loop and channels of its final site, without repeating a request; URLs claimed by a loop are checked against its grant; Verus 42 verified, 0 errors; 44 sanity variants fail; 17 page tests pass; a loop naming another pipeline in constellation messages: closed by the next item
-- `constellation_messages.md`: each script event loop and worker manager has its own stamped channel to the constellation, which refuses messages that claim another loop's pipeline, origin, iframe or port; table of every message; Verus 71 verified, 0 errors; 79 sanity variants fail; 32 page tests pass, 10 of them forge messages; open: other channels (embedder, paint, canvas, WebGPU) not stamped, one address space
+- `constellation_messages.md`: each script event loop and worker manager has its own stamped channel to the constellation, which refuses messages that claim another loop's pipeline, origin, iframe or port; table of every message; Verus 71 verified, 0 errors; 79 sanity variants fail; 32 page tests pass, 10 of them forge messages; open: one address space
+- `review_fixes.md`: fixes for an independent review; Verus 94 verified, 0 errors; all 141 sanity variants fail; 58 page tests pass
+- `script_senders.md`: audit of every other channel of a script thread; those to paint, canvas, WebGL, fonts, embedder and devtools now only pass on what is about the thread's own documents; open items listed there

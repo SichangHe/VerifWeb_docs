@@ -109,5 +109,5 @@ Sanity script: `sanity_core.sh` here (updated; 10 old + 6 new variants).
 - `window_for_replacement` (initial about:blank window reused for a same-origin navigation) keeps the about:blank's channels; same partition by construction, not checked
 - clearing a site's data: on-disk third-party storage partitions under that site as top (for other origins) are removed only if loaded; cookie/cache partitions of a cleared top are not removed by `DeleteCookiesForSites` unless the cookie's own domain matches (existing per-jar logic)
 - not partitioned by top: IndexedDB, Cache API, image cache, HSTS seeding (copied from base), DNS, history states (base)
-- cost: one `HttpState` per (top, frame) pair, never freed; two forwarder threads (net, storage) per pipeline, exiting when its channels are dropped; `partition_sites` entries removed on pipeline exit
+- cost: one `HttpState` per (top, frame) pair, never freed, and one per opaque document that fetches, freed with its channels; no forwarder threads any more (single-process mode); `partition_sites` entries removed on pipeline exit
 - old gaps from `verified_core.md` stand: `lawful` assumption, message classification, handler-side use of the routed state

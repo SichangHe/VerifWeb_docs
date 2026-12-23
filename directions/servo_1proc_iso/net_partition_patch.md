@@ -23,6 +23,7 @@ Status: `cargo check -p servo-net --tests` and `cargo check -p servo` pass; `car
   - `NetworkMediator(origin)` from a script: accepted only if the origin's registered domain is the loop's granted site
 - denied from scripts: Exit, ListCookies, GetCacheEntries, ClearCache, DeleteCookiesForSites, DeleteSessionCookies, Embedder*, StoreCacheToDisk, CollectMemoryReport, token revoke/refresh, GrantEventLoop, nested FromScript
 - unscoped sender (constellation, embedder, tests): base state as before; clear/delete/list/embedder-get messages also cover all partitions
+  - at first only those loaded in this session; now also those on disk (review finding 9)
 - persistence: public Site partitions write `cookie_jar_site_<escaped>.json` on Exit and read it lazily; disk cache in `<cache>/partitions/<escaped>/`; private partitions are memory only
   - old `cookie_jar.json` stays the base state's; existing cookies are not migrated into partitions
 
@@ -42,7 +43,7 @@ Status: `cargo check -p servo-net --tests` and `cargo check -p servo` pass; `car
 - embedder `EmbedderSetCookieForUrl` and `DeleteCookie`/`GetCookie*` by URL act on the base state only
 - memory reports cover base states only
 - webdriver/cookie-store messages from scripts act on that loop's partition
-- memory/threads cost: one HttpState, client and forwarder thread per partition/loop, never freed
+- memory/threads cost: one HttpState and client per partition, never freed, except that of an opaque document, freed with it. No forwarder threads any more
 - the build used host cargo + nix pkg-config paths (nix-shell failed on a stale `.rustup`); scratch target dir `1proc_iso/scratch/target`
 
 ## Verified (authored by agents)

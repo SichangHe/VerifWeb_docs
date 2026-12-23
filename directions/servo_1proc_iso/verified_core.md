@@ -1,6 +1,8 @@
 # Verified isolation core inside Servo: one source for code and proof
 (authored by agents)
 
+First version, as of `net_partition_patch.md`. Since then the core grew (94 verified): see `loop_split.md`, `redirects.md`, `constellation_messages.md`, `review_fixes.md`. The decision functions mostly return exactly their spec, so the proofs are only as good as the specs and the unverified code that builds their inputs.
+
 Closes the "hand-written mirror" gap of `storage_exec.rs` / `net_exec.rs`.
 Patch: `verified_core.patch` here, a delta on top of c15869a + `webstorage.patch` + `net_partition.patch`.
 Sanity script: `sanity_core.sh` here.
@@ -51,5 +53,5 @@ Proved for the code Servo runs, under the `lawful` assumption (below):
 - erasure: that `verus_builtin_macros`' erased output is the same exec code Verus checked (Verus' standard trust base); std `HashMap`/`HashSet` specs in vstd are axioms
 - after the decision: storage handlers key by the claimed origin (proof shows it maps to the grant site, same-site origins share); net handlers use the returned `HttpState` and the message's own fields (Fetch origin/client, cookie URL): not verified
 - messages from script to the constellation: sender and claims now checked by the same crate, see `constellation_messages.md`
-- not covered: forwarder threads / `scoped_to` (sender identity from the channel), constellation sending correct grants, trusted-sender handlers (clear/list-all, persistence, `new_state`), no trace-level noninterference re-run on this code (lifecycle.rs induction is linked by matching postconditions)
+- not covered: `scoped_to` (sender identity from the channel), constellation sending correct grants, trusted-sender handlers (clear/list-all, persistence, `new_state`), no trace-level noninterference re-run on this code (lifecycle.rs induction is linked by matching postconditions)
 - unchanged from `net_partition_patch.md` Not done: site-of-event-loop key (no third-party partitioning), other trusted fields, IndexedDB/Cache API/image cache not partitioned

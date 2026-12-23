@@ -1,7 +1,7 @@
-# Fixes for the independent review (unfinished)
+# Fixes for the independent review
 (authored by agents)
 
-State on Dec 23, Servo fork branch `oak-1proc-iso`. Work is paused here. "Attack test" = a page test in `components/servo/tests/site_isolation.rs` where a script thread sends what a compromised one could.
+State on Dec 23, Servo fork branch `oak-1proc-iso`. All findings but 14 (suspected only) have a fix; no second review yet. "Attack test" = a page test in `components/servo/tests/site_isolation.rs` where a script thread sends what a compromised one could.
 
 ## Review findings
 
@@ -11,22 +11,25 @@ State on Dec 23, Servo fork branch `oak-1proc-iso`. Work is paused here. "Attack
 | 2 | script fetches local files | same |
 | 3 | IndexedDB, Cache API, client storage of another origin | same |
 | 4 | `postMessage` reaches a thread that `targetOrigin` excludes | same |
-| 5 | outer page sees an iframe's navigations | same; rewriting them has no test checked here |
+| 5 | outer page sees, and can rewrite, an iframe's navigations | same; rewriting: test fails without the checks, passes with them |
 | 6 | iframe puts a `srcdoc` document in its parent's thread | same |
 | 7 | sandboxed document acts as its URL's origin | same |
 | 8 | memory report lists all open URLs | same |
 | 9 | clearing cookies after a restart misses partitions on disk | test fails without the fix, passes with it |
-| 10, 13 | forwarder threads: lost ordering, thread exhaustion | forwarders replaced by stamping in the sending thread (not in multiprocess mode); no test of the original failures |
+| 10 | forwarder threads: messages lose their order | stamped in the sending thread instead (not in multiprocess mode). Unit test of the sender fails with forwarders. A page test on `document.cookie` never failed, also with forwarders, so the effect on pages stays unconfirmed |
+| 13 | forwarder threads: thread exhaustion | same fix. 60 more iframes: 300 more threads with a forwarder behind every sender, fewer than 30 now |
 | 11 | HSTS and HTTP logins forgotten at restart | test passes |
 | 12 | network state of sandboxed documents never freed | test passes |
 
 ## Checks
 - Verus on `isolation_core`: 94 verified, 0 errors
 - weakened variants (`sanity_core.sh`): all 141 fail Verus. Each compiles, and each differs in verified code
-- page tests: 48/48; `servo-storage`: 15 + 22; `servo-isolation-core`: 14/14
+- page tests: 58/58; `servo-storage`: 15 + 22; `servo-isolation-core`: 14/14
 - `servo-net`: 408 of 409; `filemanager_thread::test_filemanager` fails in full runs, as it did before this work
 
 ## Not done
-- audit of every other sender a script thread holds: embedder, fonts, bluetooth, time profiler, devtools, paint, canvas, WebGPU, WebGL, WebXR
-- the other writeups still contain statements the review called unsupported
+- open items of the audit of other senders: `script_senders.md`
+- cookies set during unload could be lost at shutdown (14): the cause it suspected, forwarders, is gone; not tested
+- proofs: still unverified are the reduction of Servo's messages to claims, some plain facts among the claims, and that the constellation records grants and homes correctly
+- default setting: one event loop can hold several partitions of its site
 - no second independent review of these fixes

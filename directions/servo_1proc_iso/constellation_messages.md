@@ -24,8 +24,8 @@ Sanity script: `sanity_core.sh` here (44 old + 35 new `MSG` / `PORT` variants).
     - workers now ask for their namespace on their own channel
 - message ports: guessable ids, so holding a port is recorded
     - creator holds it; another loop only after a holder has sent it in a message and the constellation has delivered that
-- iframe navigated by another loop: the parent's loop has to ask in the initiator's name
-    - allowed only if it repeats a navigation that the constellation itself passed to it, once each
+- iframe navigated by another loop: the parent's loop has to start it
+    - the constellation keeps the navigation and tells the parent's loop only a random key, good for one use; before the review the parent saw and could rewrite all of it
 - storage refusals no longer panic the script thread
     - reads give null, 0 or nothing; `setItem` throws `SecurityError`; `removeItem` and `clear` do nothing
     - a refused cookie read or history state gives nothing
@@ -34,11 +34,12 @@ Sanity script: `sanity_core.sh` here (44 old + 35 new `MSG` / `PORT` variants).
 - all: source pipeline checked to live in the sending loop; webview taken from the record
 - W: shared and service workers may send it too, naming a document that is connected to them
 - origin and referrer checks are by site (registered domain) unless "exact"
+- "exact": equal to the origin that the constellation holds for the document; an opaque (sandboxed) document has none. But that origin comes from the URL that the loop reports, which is only checked by site
 
 | Message | Now checked | Names another loop's object, by design | Still trusted |
 |---|---|---|---|
-| `LoadUrl` | creator pipeline, origin, referrer; "initial about:blank" only with that URL | | target URL, method, body, headers, policies, sandbox flags |
-| `ScriptNewIFrame`, `ScriptLoadedURLInIFrame` | parent pipeline; iframe is the sender's or new; new pipeline id is unused and in its namespace; old pipeline is of that iframe; as `LoadUrl` | initiator in another loop, only for a navigation passed on by the constellation | as `LoadUrl`, sizes, iframe sandbox flags |
+| `LoadUrl` | creator pipeline, origin, referrer; "initial about:blank" only with that URL | | target URL, method, body, headers, policies, sandbox flags. Content in the message runs only with its author's origin |
+| `ScriptNewIFrame`, `ScriptLoadedURLInIFrame` | parent pipeline; iframe is the sender's or new; new pipeline id is unused and in its namespace; old pipeline is of that iframe; as `LoadUrl` | initiator in another loop, only by the key of its navigation | as `LoadUrl`, sizes, iframe sandbox flags |
 | `CreateAuxiliaryWebView` | opener is the sender's; as `LoadUrl` | | as `LoadUrl` |
 | `RemoveIFrame`, `IFrameSizes` | the sender's document contains the iframe | the child may live in another loop | sizes |
 | `SetFinalUrl`, `NavigatedToFragment`, `PushHistoryState`, `ReplaceHistoryState` | URL is of the pipeline's site; state id is the current one or in its namespace | | path and state within the site |
@@ -62,7 +63,7 @@ Sanity script: `sanity_core.sh` here (44 old + 35 new `MSG` / `PORT` variants).
 | `BroadcastStorageEvent` | URL's origin is the source's (exact) | same-origin documents of the partition | key and values |
 | `RegisterWorkerAnimationFrameProvider`, `UnregisterWorkerAnimationFrameProvider`, `ChangeWorkerAnimationFrameProviderState` | worker unknown or of the sender | | state |
 | `FinishJavaScriptEvaluation` | the constellation asked this loop; once | | result |
-| `ReportMemory`, `TriggerGarbageCollection` | document is a Servo-internal page | | |
+| `ReportMemory`, `TriggerGarbageCollection` | document is a Servo-internal page. The memory profiler's own channel, which had skipped this, is now limited, too | | |
 | `TitleChanged`, `MediaSessionEvent` | the pipeline named inside is the sender's | | content |
 | `AcquireWakeLock`, `ReleaseWakeLock` | counted per sender; one cannot release another's | | |
 | `LogEntry` W | no source needed; loop id comes from the channel | | thread name, text |
@@ -76,7 +77,10 @@ Sanity script: `sanity_core.sh` here (44 old + 35 new `MSG` / `PORT` variants).
 - `lemma_only_home_speaks_for_pipeline`: an admitted message names as source a pipeline that lives in the sender, or comes from workers that this document uses
 - `lemma_admitted_origin_is_granted`: a claimed origin with a site is of the site the pipeline was granted
 - `lemma_new_ids_are_disjoint`: two senders cannot both be allowed to make up the same id
-- `lemma_unsent_port_stays_private`, `lemma_port_held_only_by_delivery`: over any sequence of steps, a loop gets a port only by delivery after a holder sent it
+- `lemma_unsent_port_stays_private`, `lemma_port_held_only_by_delivery`: over any sequence of steps, incl. closing ports, a loop gets a port only by delivery after a holder sent it
+    - `lemma_delivered_port_moved`: each delivery needs a new send, and then only the receiver may use the port
+    - `lemma_closed_port_is_inert`: a closed port can be used by nobody
+- since the review (94 verified): more facts are claims checked in the core: new pipeline ids, exact origins, top-level sites, ids of new objects
 - `sanity_core.sh`: all 79 variants fail Verus
 
 ## Tests
@@ -87,6 +91,7 @@ Sanity script: `sanity_core.sh` here (44 old + 35 new `MSG` / `PORT` variants).
         - the page is unchanged and its port still works; own messages of the same kind do work (navigations, posts)
     - workers, ports, broadcast, window proxies, history with real pages; iframe that navigates itself; service worker with a returned port
     - with warnings on: nothing refused on any page that does not forge
+    - these did not vary content in the message, `srcdoc` or passed-on navigations, so they said nothing about review findings 1, 5 and 6. Separate attack tests now do, see `review_fixes.md`
 - temporary faults, not committed
     - constellation ignores the verdict: all 10 forging tests fail
     - every storage request names a foreign origin: empty results and `SecurityError`, no crash
@@ -102,12 +107,12 @@ Sanity script: `sanity_core.sh` here (44 old + 35 new `MSG` / `PORT` variants).
 - [I] a target of `PostMessage` is not told apart by whether the sender could have found the window; same group is enough
 - ports
     - what a service worker ships counts as delivered to all loops that use it: it sends to pages directly
-    - origin of a message passed on by a former holder is trusted
+    - a loop that once held a port can still pass messages on to it, and their origin is trusted
 - workers of one manager (one origin) share a sender, so they can speak for each other's connected documents
 - service workers: one manager per origin, shared between partitions and between private and normal browsing
     - its other channel (`ServiceWorkerManagerMsg`) still names its origin itself
 - `BroadcastChannel`: by origin, not by top-level site
-- other channels of script are not stamped: embedder, devtools, paint, canvas, WebGPU, fonts
+- other channels of script: see `script_senders.md`
 - not verified: reduction of messages to claims, that the constellation records homes and deliveries correctly, URL to site mapping
 - IndexedDB and Cache API are not partitioned by top-level site
 - one address space: a compromise that reads or writes arbitrary memory is not contained

@@ -37,6 +37,7 @@ Sanity script: `sanity_core.sh` here (29 old + 15 new `NAV` variants).
     - a sandboxed navigation stays sandboxed
 - `lemma_navigation_hop_partition`: channels of each hop are for (top-level site, site) of that hop
 - `lemma_handed_over_response_is_opaque`: a handed-over sandboxed response gets an opaque grant
+    - only about responses handed over in this way. A loop could also put content of its own into a new navigation (`javascript:` result, `srcdoc`, crash page), and that ran as any site. Now checked by `load_content`, see `review_fixes.md`
 - `sanity_core.sh`: all 44 variants fail Verus
 
 ## Tests
