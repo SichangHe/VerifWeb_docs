@@ -10,7 +10,7 @@ MUTANTS = [
     ("paste: old cells are read in the wrong order", "user_model/old_cells.rs", "self.cells.reverse();", ""),
     ("diffs: what a cell held is dropped", "user_model/packed_list.rs", "old: old.clone(),", "old: None,"),
     ("rows: any cell can be popped, not only the last", "sheet_data/packed_row.rs", "if index + 1 != self.cells.len() {", "if index >= self.cells.len() {"),
-    ("strings: growing the table loses its last slot", "string_index.rs", "while i < old.len() {", "while i + 1 < old.len() {"),
+    ("strings: growing the table loses its last slot", "string_index.rs", "while i < prior.len()", "while i + 1 < prior.len()"),
 ]
 failed = 0
 for name, file, old, new in MUTANTS:

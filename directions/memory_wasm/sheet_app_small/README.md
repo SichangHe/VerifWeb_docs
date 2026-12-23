@@ -4,7 +4,7 @@
 Follows [sheet_app](../sheet_app/README.md). Dec 23. MB = 10^6 bytes; N rows × 10 columns pasted into an empty sheet.
 
 ## What is here
-- [patches/](patches): engine changes against IronCalc `58279a3b`, applied in order. [app.patch](app.patch): one added line in the UI.
+- [patches/](patches): engine changes against IronCalc `58279a3b`, applied in order. The sixth adds the [proofs](PROOF.md) and changes no behavior. [app.patch](app.patch): one added line in the UI.
 - `./build.sh OUT [N]` builds into `OUT/app` with the first N patches (`COUNT=1` adds a heap counter, [count.rs](count.rs)).
 - `APP=OUT/app node memory.mjs N REPEATS`; behavior: `APP=OUT/app node replay.mjs check traces` in `../sheet_app`.
 - `difftest/run.sh OUT 0 1000 80` (original against patched engine); then `python3 -I difftest/mutants.py OUT`.
@@ -62,7 +62,7 @@ Saving in peak `anon` / live peak at 100k: paste 138 / 127, diffs 131 / 109, row
 - All four look like things a tool could do elsewhere (stream instead of collect, box rare variants, small storage form of an enum, index instead of owned key). None drops data, limits undo or moves data out.
 
 ## What a proof must show
-Each module is plain loops over `Vec`s. None is verified yet, and Verus has not been run on them.
+Written before the proofs. The four modules below are now verified with Verus ([PROOF.md](PROOF.md): theorems, trusted parts, what is not proven; [patches/6-verus.patch](patches/6-verus.patch)). What is listed as "Outside" remains unproven, except that the paste's push order is now proven.
 
 **Paste, `user_model/old_cells.rs`.** If positions are pushed in strictly increasing (row, column) order, then `start_reading`, then `take` asked in strictly increasing order: `take(r, c)` returns the cell pushed at (r, c), or `None` if none was.
 - Outside: the two CSV parses give the same records (the `csv` crate); the loop in `paste_csv_string` pushes exactly the existing target cells, and its order of queries increases.
