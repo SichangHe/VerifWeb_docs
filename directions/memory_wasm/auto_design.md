@@ -23,6 +23,14 @@ Verus checks proofs, but the agent could still prove a statement that says too l
 - a proof per app only: nothing learned on one app helps the next
 - fixed rules only: the largest saving in the spreadsheet (138 of 356 MB: reading the input as a stream, and storing only entries that exist) needed new loading code, which differs per app
 
+## Closest work
+Found by dirs_memory's search; we checked the abstracts of the first two at the source, the rest is from that search's notes.
+- [Agentic Verified Optimization](https://arxiv.org/abs/2610.30188) (October 2026): agents write faster code plus a machine-checked proof that it equals the old code. The proof is about a copy of the program translated to Lean; that copy is only tested against the original. It measures speed, not memory.
+- [Isomer](https://arxiv.org/abs/2611.19113) (November 2026): proven rules that change how data is laid out. It is a new language, so it does not apply to existing Rust programs.
+- Tools that shrink data automatically without proof, such as ADE (CGO 2026), save little on average (5.6% of peak memory).
+- **Not found:** proven memory savings on existing Rust apps, or a proven library of compact Rust containers. Some of the searches were cut short, so this is not certain.
+- **So our difference is:** data shared by a whole module, and a proof about the Rust code that ships. "Agent plus equivalence proof" alone is no longer new.
+
 ## What would be claimed
 At a module boundary of the app that stays unchanged, the new code returns what the old code returned. Not claimed: the UI, speed, memory use, running out of memory, or anything outside the boundary; those are measured or tested, and reports say which.
 
