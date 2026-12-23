@@ -38,6 +38,13 @@ const pageSetup = (origin) => {
   new MutationObserver(() => { last = performance.now(); }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   window.__quietMs = () => performance.now() - last;
 };
+/** Stops DevTools from keeping a copy of every downloaded file in the page's own process, where it would count as the site's memory.
+ * Patches the session class, so it also covers the sessions Puppeteer opens for workers. */
+const dropBodies = async (page) => {
+  const limits = { maxTotalBufferSize: 1, maxResourceBufferSize: 1 }, proto = Object.getPrototypeOf(page._client()), send = proto.send;
+  if (!proto.dropsBodies) { proto.dropsBodies = true; proto.send = function (method, params, options) { return send.call(this, method, method === "Network.enable" ? { ...params, ...limits } : params, options); }; }
+  await page._client().send("Network.enable");
+};
 /** Opens `site` in `page`. version "original" serves the recorded site; any other name serves files of rewrites/NAME first.
  * Returns the API requests made, and those that the recording lacked (fetched live and then kept). */
 export const openSite = async (page, site, version) => {
@@ -46,6 +53,7 @@ export const openSite = async (page, site, version) => {
   page.on("pageerror", (e) => st.errors.add(String(e).slice(0, 300)));
   await page.evaluateOnNewDocument(pageSetup, origin);
   await page.setRequestInterception(true);
+  if (!process.env.KEEP_BODIES) await dropBodies(page);
   page.on("request", async (r) => {
     const url = r.url();
     if (/^(data|blob):/.test(url)) return r.continue();

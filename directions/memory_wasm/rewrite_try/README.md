@@ -11,13 +11,15 @@ Agents rewrote each site from the code it serves, without looking up its source 
 
 | site, version | page load | page used | all used | JS heap used |
 |---|---|---|---|---|
-| hn.algolia.com, original (React) | 46 | 69 | 211 | 11.0 |
-| hn-js (plain JavaScript) | 36 | 55 | 193 | 1.5 |
-| simpleicons.org, original (React) | 110 | 122 | 272 | 13.1 |
-| icons-js (plain JavaScript) | 37 | 45 | 198 | 2.9 |
-| icons-rust (all Rust, Dioxus) | 63 | 72 | 222 | 1.5 + 22.5 Wasm |
+| hn.algolia.com, original (React) | 45 | 65 | 207 | 11.0 |
+| hn-js (plain JavaScript) | 36 | 49 | 187 | 1.5 |
+| simpleicons.org, original (React) | 103 | 115 | 266 | 13.1 |
+| icons-js (plain JavaScript) | 37 | 44 | 200 | 2.9 |
+| icons-rust (all Rust, Dioxus) | 50 | 58 | 208 | 1.5 + 22.5 Wasm |
+| icons-rust-small (see [shrink_try.md](../shrink_try.md)) | 44 | 53 | 202 | 1.5 + 7.4 Wasm |
 
-- "all" matters: icons-js keeps 4.8 MB of icon data in a Blob, which lives outside the renderer. The saving holds there too (74 MB).
+- corrected Dec 23: earlier numbers were up to 12 MB too high, unevenly. DevTools, which the harness uses, kept a copy of downloaded files inside the page's process; `dropBodies` in `replay.mjs` now stops that.
+- "all" matters: icons-js keeps 4.8 MB of icon data in a Blob, which lives outside the renderer. The saving holds there too (66 MB).
 - ads, trackers and Cloudflare scripts are blocked in every version, so they explain none of the gap.
 - icons-rust is written as ordinary Dioxus code, not tuned for memory; icons-js is tuned. So this does not compare the languages.
 
@@ -41,14 +43,11 @@ Limits
 
 ## Commands
 
-`. ./env.sh`, `npm i`; then see the header of `monkey.mjs`, `memory.mjs`, `heldout.sh`, `memall.sh`, `mutants.py`. `unpack.mjs` writes the served code for reading. Recordings live in the git-ignored `data/`. The rewriters' instructions: [BRIEF.md](BRIEF.md).
+`. ./env.sh`, `npm i`; then see the header of `monkey.mjs`, `memory.mjs`, `heldout.sh`, `memall.sh`, `mutants.py`, `breakdown.mjs` (what Chrome's allocators hold). `unpack.mjs` writes the served code for reading. Recordings live in the git-ignored `data/`. The rewriters' instructions: [BRIEF.md](BRIEF.md).
 
-## Next: the Rust app as the memory-shrinking test app
+## Next
 
-Where the 22.5 MB of Wasm memory goes (rewriter's allocator count plus code reading): about 8.4 MB is live data: icon records 5.5 (SVG paths 4.6 of it), search trie 2.6, translations 0.3. The rest is mostly the peak while parsing the 5.1 MB JSON text (inference): Wasm memory cannot shrink.
-
-- the catalog and trie never change after loading, so replacing them with packed read-only arrays keeps behavior the same
-- equivalence reduces to: every read of the packed form returns what the original form returned
+The Rust app is the test app for automatic memory shrinking: [shrink_try.md](../shrink_try.md).
 
 ## Resource use
 

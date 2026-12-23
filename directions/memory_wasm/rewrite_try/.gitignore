@@ -6,3 +6,7 @@ rewrites/icons-rust/pkg/
 rewrites/icons-rust/assets/
 rewrites/icons-rust/catalog.json
 rewrites/icons-rust/app/data/
+rewrites/icons-rust-small/pkg/
+rewrites/icons-rust-small/assets/
+rewrites/icons-rust-small/catalog.json
+rewrites/icons-rust-small/index.html
