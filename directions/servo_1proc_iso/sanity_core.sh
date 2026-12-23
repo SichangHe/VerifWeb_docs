@@ -1,7 +1,7 @@
 #!/bin/bash
 # Each weakened copy of isolation_core/lib.rs must fail Verus.
-F=${1:-/mnt/home/sichang/agents/servo_1proc_iso/src/components/shared/isolation_core/lib.rs}
-VERUS=/mnt/home/sichang/agents/servo_1proc_iso/tools/verus-x86-linux/verus
+F=${1:-components/shared/isolation_core/lib.rs}  # run from the Servo checkout
+VERUS=${VERUS:-verus}
 export PATH=$HOME/.cargo/bin:$PATH
 T=$(mktemp -d)
 run() { # name, python replacement old, new
@@ -39,4 +39,31 @@ run "TOP net mediator checks top site" "                PartitionKey::Site(_, s)
                     proof" "                PartitionKey::Site(s, _) => {
                     proof"
 run "TOP storage top compared to wrong field" "if top.eq(site) { None } else { Some(top) }" "if top.eq(top) { None } else { Some(top) }"
+# event loop choice (loop_split.md)
+run "LOOP admits ignores the key" "Some((bound_top, bound_site)) => same_site(top, bound_top) && same_site(site, bound_site)," "Some((bound_top, bound_site)) => true,"
+run "LOOP admits ignores top" "same_site(top, bound_top) && same_site(site, bound_site)," "same_site(site, bound_site),"
+run "LOOP admits ignores site" "same_site(top, bound_top) && same_site(site, bound_site)," "same_site(top, bound_top),"
+run "LOOP admits ignores private browsing" "if private != self.private { return false; }" ""
+run "LOOP bind without check" "if !self.admits(private, &top, &site) { return false; }" ""
+run "LOOP bind forgets the key" "if self.split { self.key = Some((top, site)); }" ""
+run "LOOP setting ignored" "LoopBinding { split, private, key: None }
+    }
+
+    /// Whether" "LoopBinding { split: false, private, key: None }
+    }
+
+    /// Whether"
+run "LOOP restricted with the setting off" "if !self.split { return true; }" ""
+run "LOOP lookup key without top" "(true, Some(top), Some(site)) => Some(LoopKey { top: Some(top), site })," "(true, Some(top), Some(site)) => Some(LoopKey { top: None, site }),"
+run "LOOP opaque top shares by lookup" "(true, Some(top), Some(site)) => Some(LoopKey { top: Some(top), site })," "(true, top, Some(site)) => Some(LoopKey { top, site }),"
+# the theorems, with a weaker rule in the specification itself
+run "LOOP spec: admits ignores top" "b.key == Some((g.1, g.2))))
+}" "b.key->Some_0.1 == g.2))
+}"
+run "LOOP spec: later grants replace the key without check" "    if b.split && loop_admits_spec(b, g) {" "    if b.split {"
+run "LOOP theorem without the setting" "        loop_holds(new_binding(true, private), attempts, i),
+        loop_holds(new_binding(true, private), attempts, j),
+    ensures attempts[i] == attempts[j], attempts[i].0 == private," "        loop_holds(new_binding(false, private), attempts, i),
+        loop_holds(new_binding(false, private), attempts, j),
+    ensures attempts[i] == attempts[j], attempts[i].0 == private,"
 rm -rf $T
