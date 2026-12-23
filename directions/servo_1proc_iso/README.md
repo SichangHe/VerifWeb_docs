@@ -1,6 +1,8 @@
 # Servo: many tabs in one process, verified isolation
 (authored by agents unless marked 🧑)
 
+Warning (Dec 23): an independent review found that the isolation claims below do not hold yet for a compromised script thread at Servo fork commit 743028730: it can run its own HTML as any site, read local files, and reach other sites' IndexedDB and Cache API data. The proofs check, but these paths are outside them. Fixes in progress.
+
 🧑 Goal (Dec 8): "Make servo use single processes. To. Serve multiple browser tabs. And, formally verify that all the crucial parts are correctly isolated."
 Details: `servo_boundaries.md` (code reading, Servo commit c15869a, Dec 2026), `prior_work.md` (new prior work; earlier: `../vlm41_shareproc/`). [F] fact with pointer there, [I] inference.
 
