@@ -260,8 +260,30 @@ run "MSG namespace changes its owner" "        if self.namespaces.contains_key(&
 " ""
 run "MSG sender replaced" "        if self.senders.contains_key(&el) { return false; }
 " ""
-run "MSG forget keeps the sender" "        let Some(entry) = self.senders.remove(&el) else { return };" "        let Some(entry) = self.senders.remove(&el) else { return };
+run "MSG forget keeps the sender" "            return;
+        };
+        let mut i: usize = 0;" "            return;
+        };
+        let mut i: usize = 0;
         self.senders.insert(el, SenderEntry { worker: false, pipelines: Vec::new(), namespaces: Vec::new(), clients: HashMap::new() });"
+run "MSG forget removes all senders" "            return;
+        };
+        let mut i: usize = 0;" "            return;
+        };
+        let mut i: usize = 0;
+        self.senders.clear();"
+run "MSG forget keeps the pipelines" "            self.homes.remove(&entry.pipelines[i]);" ""
+run "MSG forget keeps a pipeline" "        while i < entry.pipelines.len()" "        while i + 1 < entry.pipelines.len()"
+run "MSG forget keeps the namespaces" "            self.namespaces.remove(&entry.namespaces[j]);" ""
+run "MSG forget keeps a namespace" "        while j < entry.namespaces.len()" "        while j + 1 < entry.namespaces.len()"
+run "MSG forget may miss an unlisted pipeline" "            entry.pipelines.push(pipeline);" ""
+run "MSG forget may miss an unlisted namespace" "        entry.namespaces.push(namespace);" ""
+run "MSG spec: forgotten sender stays" "            loops: self.loops.remove(el)," "            loops: self.loops,"
+run "MSG spec: forgotten workers stay" "            workers: self.workers.remove(el)," "            workers: self.workers,"
+run "MSG spec: forgotten pipelines stay" "homes: self.homes.restrict(self.homes.dom().filter(|p: P| self.homes[p].event_loop != el))," "homes: self.homes,"
+run "MSG spec: forgotten namespaces stay" "namespaces: self.namespaces.restrict(self.namespaces.dom().filter(|n: N| self.namespaces[n] != el))," "namespaces: self.namespaces,"
+run "MSG spec: forgetting removes all pipelines" "homes: self.homes.restrict(self.homes.dom().filter(|p: P| self.homes[p].event_loop != el))," "homes: self.homes.restrict(self.homes.dom().filter(|p: P| false)),"
+run "MSG spec: forgetting removes all workers" "            workers: self.workers.remove(el)," "            workers: Map::empty(),"
 run "MSG spec: any worker speaks for a pipeline" "let client = self.workers.contains_key(el) && self.workers[el].contains_key(pipeline);" "let client = self.workers.contains_key(el);"
 run "MSG spec: named pipeline unchecked" "Claim::Pipeline(p) => self.homes.contains_key(p) && self.homes[p].event_loop == el," "Claim::Pipeline(p) => self.homes.contains_key(p),"
 run "MSG spec: origin unchecked" "Claim::Origin(site) => site is None || site == source.granted," "Claim::Origin(site) => true,"
@@ -329,6 +351,16 @@ run "PORT spec: sent once, delivered any number of times" "            holders: 
 run "PORT spec: stays with the sender" "users: (if shared { ports[port].users } else { Set::empty() }).insert(el)," "users: ports[port].users.insert(el),"
 run "PORT spec: closing gives the port to nobody and everybody" "        PortStep::Remove(p) => ports.remove(p)," "        PortStep::Remove(p) => if ports.contains_key(p) { ports.insert(p, PortView { posted: true, ..ports[p] }) } else { ports },"
 run "PORT theorem: others make the port again" "        only_created_by(steps, owner, port),
+" ""
+run "PORT theorem: ports are created without a claim" "        && m.claims.contains(Claim::New(namespace_of(step->Create_1)))" ""
+run "PORT theorem: ports are created by refused messages" "        && m.senders.admits(m.sender, m.pipeline, m.class, m.source, m.claims)
+" ""
+run "PORT theorem: ports are created for another sender" "    step is Create ==> m.sender == step->Create_0
+        && m" "    step is Create ==> m"
+run "PORT theorem: others make ids in the namespace" "            namespace_only_of((#[trigger] messages[i]).senders, owner, namespace_of(port)),
+    ensures only_created_by" "            true || (#[trigger] messages[i]).senders == messages[i].senders,
+    ensures only_created_by"
+run "PORT theorem: a namespace is given out again" "        new == namespace ==> el == owner,
 " ""
 wait
 for i in $(seq $N); do cat $T/$i.out; done | tee $T/all

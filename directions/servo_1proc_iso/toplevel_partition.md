@@ -103,11 +103,15 @@ Sanity script: `sanity_core.sh` here (updated; 10 old + 6 new variants).
     - constellation computing (top, site) correctly (parent chain, about:blank inheritance, sandbox flag)
     - script thread using the right pipeline's channels (`threads_for`)
     - the forwarder / channel identity
-- shared workers and the service worker manager: still first-party grants (site, site) of their origin
-    - a third-party shared worker is not partitioned by top
+- service worker manager: still a first-party grant (site, site) of its origin. Shared workers now get the partition of the document that connects
 - fonts (loop channel) use an opaque in-memory partition: no cookies, cache not shared across pipelines
 - `window_for_replacement` (initial about:blank window reused for a same-origin navigation) keeps the about:blank's channels; same partition by construction, not checked
 - clearing a site's data: on-disk third-party storage partitions under that site as top (for other origins) are removed only if loaded; cookie/cache partitions of a cleared top are not removed by `DeleteCookiesForSites` unless the cookie's own domain matches (existing per-jar logic)
-- not partitioned by top: IndexedDB, Cache API, image cache, HSTS seeding (copied from base), DNS, history states (base)
+- not partitioned by top: HSTS seeding (copied from base), DNS
+- partitioned since this was written
+    - IndexedDB, Cache API, storage estimates: the partition is in the stamp on each message, and `isolation_core::storage_key_part` gives the top-level part of the key; test `storage_is_partitioned_by_scope`
+    - `BroadcastChannel` and `storage` events: the constellation compares partitions
+    - history states: in the state of the partition
+- image cache: one per document, so nothing is shared
 - cost: one `HttpState` per (top, frame) pair, never freed, and one per opaque document that fetches, freed with its channels; no forwarder threads any more (single-process mode); `partition_sites` entries removed on pipeline exit
 - old gaps from `verified_core.md` stand: `lawful` assumption, message classification, handler-side use of the routed state

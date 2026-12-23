@@ -27,6 +27,18 @@ State on Dec 23, Servo fork branch `oak-1proc-iso`. All findings but 14 (suspect
 - page tests: 58/58 in each of six full runs, after two races in the tests themselves were fixed; `servo-storage`: 15 + 22; `servo-isolation-core`: 14/14
 - `servo-net`: 408 of 409; `filemanager_thread::test_filemanager` fails in full runs, as it did before this work
 
+## Later changes
+Servo fork commits 824d22eb1, fc171c97b, b83728e43. Logs: `data/servo_1proc_iso/shared_threads_logs/`. Page tests: 58/58 in one full run; `site_data_manager.rs` 8/8; `servo-net` 410 of 411 (`test_filemanager` as before).
+
+- shared threads
+    - web storage panicked when a page did not wait for its reply, and with it storage for all tabs. Reply errors are ignored now; the other storage threads did so already. Test `gone_receivers.rs`: the web storage test fails without the fix
+    - paint waited without limit for two more messages after each announced display list. The message now carries everything (bulk data in shared memory). Test `display_list_needs_nothing_else_of_its_sender`
+    - `GenericCallback::new_blocking` held one message, so whoever called back a second time waited for the receiver. Unbounded now, tested
+- cookies: the embedder's reach pages; a profile from before partitioning keeps its cookies. See `net_partition_patch.md`
+- proofs: 100 verified, 159 weakened variants fail
+    - `grants` of `NetGrants` and `StorageGrants` are private, so only verified functions change them (doc tests that must not compile)
+    - `forget` and the creator of a port: see `constellation_messages.md`
+
 ## Not done
 - open items of the audit of other senders: `script_senders.md`
 - cookies set during unload could be lost at shutdown (14): the cause it suspected, forwarders, is gone; not tested

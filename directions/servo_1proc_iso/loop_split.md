@@ -88,12 +88,12 @@ Sanity script: `sanity_core.sh` here (16 old + 13 new variants here; later ones 
     - it did not get another partition's channels that way: pipelines go to a loop bound to their key, popup replies carry no channels
     - fix: one constellation channel per loop, stamped like the network and storage ones
 - service workers: one manager per origin with a first-party grant, also when registered from a third-party iframe (feature is off by default)
-- `BroadcastChannel`: routed by origin, not by partition
+- `BroadcastChannel`: closed, routed by origin and partition
 - popups from third-party iframes: blocked; opening them without opener would need the constellation to create the first document in another loop
 
 ## Scope of the claim [I]
 - proved: the rule and the lookup key; trusted: that the constellation calls `bind` for the loop it then sends to, and computes (top, site) correctly
 - the loop's own channels (fonts, debugger) are a second, opaque grant with no site: no cookies or storage
 - "one key" covers network and web storage channels only
-    - IndexedDB, Cache API, image cache, history state are not partitioned by top-level site (see `toplevel_partition.md`)
+    - IndexedDB, Cache API, `BroadcastChannel` and history state are partitioned by top-level site, too, but through other channels or plain Rust checks (see `toplevel_partition.md`)
 - all loops share one address space: a compromise that reads or writes arbitrary memory is not contained by any of this

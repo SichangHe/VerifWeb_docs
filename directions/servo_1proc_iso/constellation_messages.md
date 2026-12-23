@@ -59,7 +59,7 @@ Sanity script: `sanity_core.sh` here (44 old + 35 new `MSG` / `PORT` variants).
 | `NewMessagePort`, `NewMessagePortRouter`, `RemoveMessagePortRouter` W | port new in its namespace; router new or its own | | callback |
 | `CompleteMessagePortTransfer`, `MessagePortTransferResult`, `MessagePortShipped`, `EntanglePorts` W | ports held; router its own | | that the transfer worked |
 | `DisentanglePorts`, `RerouteMessagePort` W | holds the port or its other end; ports in the data held; origin, unless passing on what a held port received | other end of the port | data; origin when passing on |
-| `NewBroadcastChannelRouter`, `RemoveBroadcastChannelRouter`, `NewBroadcastChannelNameInRouter`, `RemoveBroadcastChannelNameInRouter`, `ScheduleBroadcast` W | origin (exact); router new or its own; no ports in the data | same-origin receivers | name, data |
+| `NewBroadcastChannelRouter`, `RemoveBroadcastChannelRouter`, `NewBroadcastChannelNameInRouter`, `RemoveBroadcastChannelNameInRouter`, `ScheduleBroadcast` W | origin (exact); router new or its own; no ports in the data | same-origin receivers of the partition | name, data |
 | `BroadcastStorageEvent` | URL's origin is the source's (exact) | same-origin documents of the partition | key and values |
 | `RegisterWorkerAnimationFrameProvider`, `UnregisterWorkerAnimationFrameProvider`, `ChangeWorkerAnimationFrameProviderState` | worker unknown or of the sender | | state |
 | `FinishJavaScriptEvaluation` | the constellation asked this loop; once | | result |
@@ -80,8 +80,11 @@ Sanity script: `sanity_core.sh` here (44 old + 35 new `MSG` / `PORT` variants).
 - `lemma_unsent_port_stays_private`, `lemma_port_held_only_by_delivery`: over any sequence of steps, incl. closing ports, a loop gets a port only by delivery after a holder sent it
     - `lemma_delivered_port_moved`: each delivery needs a new send, and then only the receiver may use the port
     - `lemma_closed_port_is_inert`: a closed port can be used by nobody
-- since the review (94 verified): more facts are claims checked in the core: new pipeline ids, exact origins, top-level sites, ids of new objects
-- `sanity_core.sh`: all 79 variants fail Verus
+- `ScriptSenders::forget` has a full spec: exactly the sender, its pipelines and its namespaces are removed (`lemma_forgetting_changes_no_other_sender`, `lemma_forgotten_sender_is_gone`)
+- `lemma_unsent_port_stays_private` needs that one loop alone created the port. `lemma_admitted_ports_have_one_creator` derives this from the claim that each `NewMessagePort` must pass
+    - assumed: the constellation never gives a namespace out twice (it counts up, `next_pipeline_namespace_id`), and creates ports only for accepted `NewMessagePort` messages (by reading)
+- since the review: more facts are claims checked in the core: new pipeline ids, exact origins, top-level sites, ids of new objects
+- `sanity_core.sh`: all 159 variants fail Verus
 
 ## Tests
 - page level, `components/servo/tests/site_isolation.rs`: 32/32, one test per process, software rendering under Xvfb; new:
@@ -111,8 +114,6 @@ Sanity script: `sanity_core.sh` here (44 old + 35 new `MSG` / `PORT` variants).
 - workers of one manager (one origin) share a sender, so they can speak for each other's connected documents
 - service workers: one manager per origin, shared between partitions and between private and normal browsing
     - its other channel (`ServiceWorkerManagerMsg`) still names its origin itself
-- `BroadcastChannel`: by origin, not by top-level site
 - other channels of script: see `script_senders.md`
 - not verified: reduction of messages to claims, that the constellation records homes and deliveries correctly, URL to site mapping
-- IndexedDB and Cache API are not partitioned by top-level site
 - one address space: a compromise that reads or writes arbitrary memory is not contained

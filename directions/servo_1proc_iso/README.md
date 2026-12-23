@@ -8,7 +8,7 @@ Details: `servo_boundaries.md` (code reading, Servo commit c15869a, Dec 2026), `
 
 ## Findings
 - [F] single process is already Servo's default (`multiprocess: false`); tabs share one process, one net service, one storage service
-- [F] so the work is isolation, not process merging; gaps today:
+- [F] so the work is isolation, not process merging; gaps in Servo before this work:
   - HTTP cache, cookies, connection pool, auth cache: keyed by URL/domain, not by top-level site (partition TODO in `http_loader.rs`)
   - localStorage/IndexedDB keyed by origin only; private mode unreachable (`is_private` hard-coded false)
   - services trust the origin field sent by script threads; no check of origin vs pipeline ("XXXManishearth: Check origin against pipeline id")
@@ -20,7 +20,8 @@ Details: `servo_boundaries.md` (code reading, Servo commit c15869a, Dec 2026), `
 - proved: decision logic only. Given correct grants, a request on a network or web storage channel gets state only of the (top-level site, site) that the constellation granted to that channel
   - by site, not origin: a.example.com can reach the data of b.example.com
   - one loop holds one such partition only with the preference `site_isolation_split_event_loops_by_top_level`, which is off by default. Otherwise it can hold several of one site
-  - not partitioned by top-level site: IndexedDB, Cache API, image cache, `BroadcastChannel`, service workers
+  - partitioned by top-level site, too, but only the choice of the key is proved: IndexedDB, Cache API, storage estimates. `BroadcastChannel` and `storage` events: tested or read only
+  - not partitioned by top-level site: service workers
 - tested or read, not proved: that Servo grants correctly, reduces each message to the right claims, and uses only the state it was given; the channels in `script_senders.md`
 - trusted: SpiderMonkey (C++), script/dom, webrender, Rust type safety
 - excluded: Spectre/timing; Mozilla chose processes (Fission) for this reason
@@ -52,8 +53,8 @@ Details: `servo_boundaries.md` (code reading, Servo commit c15869a, Dec 2026), `
 - next: port to Servo's storage thread as verified exec code; needs a Servo build (CPU freeze, so via `cpu-run LOW`)
 - `verified_core.md`: decision logic (storage grants + `script_may_send`, net grants + routing) moved into Servo crate `isolation_core`; the same file is built by cargo and verified by Verus (15 verified, 0 errors); storage and net partition tests pass, `cargo check -p servo` passes
 - `toplevel_partition.md`: partition key is now (top-level site, frame site) for cookies, HTTP cache, web storage; per-pipeline channels granted by the constellation; Verus 18 verified, 0 errors; 16 sanity variants fail; storage and net partition tests pass, incl. iframe under two top-level sites; open judgment call: event loops per (top, site) for compromised-thread isolation (breaks web compat)
-- `loop_split.md`: preference (default off) that keys event loops by (top-level site, site), so all channels a loop holds are of one partition; Verus 33 verified, 0 errors; 29 sanity variants fail; page-level tests pass; third-party iframes lose popups; open: script messages to the constellation are not authenticated
+- `loop_split.md`: preference (default off) that keys event loops by (top-level site, site), so all channels a loop holds are of one partition; Verus 33 verified, 0 errors; 29 sanity variants fail; page-level tests pass; third-party iframes lose popups
 - `redirects.md`: a cross-site redirect or CSP-sandboxed response moves to a new pipeline with the loop and channels of its final site, without repeating a request; URLs claimed by a loop are checked against its grant; Verus 42 verified, 0 errors; 44 sanity variants fail; 17 page tests pass; a loop naming another pipeline in constellation messages: closed by the next item
 - `constellation_messages.md`: each script event loop and worker manager has its own stamped channel to the constellation, which refuses messages that claim another loop's pipeline, origin, iframe or port; table of every message; Verus 71 verified, 0 errors; 79 sanity variants fail; 32 page tests pass, 10 of them forge messages; open: one address space
-- `review_fixes.md`: fixes for an independent review; Verus 94 verified, 0 errors; all 141 sanity variants fail; 58 page tests pass
+- `review_fixes.md`: fixes for an independent review; now Verus 100 verified, 0 errors; all 159 sanity variants fail; 58 page tests pass. Later changes to shared threads, cookies and proofs: last section there
 - `script_senders.md`: audit of every other channel of a script thread; those to paint, canvas, WebGL, fonts, embedder and devtools now only pass on what is about the thread's own documents; open items listed there
