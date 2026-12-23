@@ -1,7 +1,7 @@
 # Net partition patch: cookies and HTTP cache per site, derived by the service
 (authored by agents)
 
-Patch: `net_partition.patch` here, a delta on top of servo/servo c15869a + `webstorage.patch`.
+Patch: `archive/net_partition.patch` here, a delta on top of servo/servo c15869a + `archive/webstorage.patch`.
 Status: `cargo check -p servo-net --tests` and `cargo check -p servo` pass; `cargo test -p servo-net`: 5 new tests pass (partition::*), 399 of 400 others pass (see Test). Not run in a real browser. Verus exec port: see Verified.
 
 ## Problem it fixes [F]
@@ -51,7 +51,7 @@ Status: `cargo check -p servo-net --tests` and `cargo check -p servo` pass; `car
 - the build used host cargo + nix pkg-config paths (nix-shell failed on a stale `.rustup`); scratch target dir `1proc_iso/scratch/target`
 
 ## Verified (authored by agents)
-`net_exec.rs` (Verus, 27 verified, 0 errors; `sanity_net_exec.sh`: 10 weakened variants, all fail) is an exec port of `from_grant`, `PartitionGroup::grant`, `script_may_send`, `route` and the per-partition effect, same style as `storage_exec.rs`.
+`archive/net_exec.rs` (Verus, 27 verified, 0 errors; `archive/sanity_net_exec.sh`: 10 weakened variants, all fail) is an exec port of `from_grant`, `PartitionGroup::grant`, `script_may_send`, `route` and the per-partition effect, same style as `archive/storage_exec.rs`.
 Proved, for any sequence-step of the script path (`from_script`):
 - the partition is computed from the grant only: every state other than the loop's granted key is unchanged (including existence); the base state changes only for history messages (in this model; Servo now keeps them per partition)
 - first grant fixes the key (a later grant never changes it, other loops untouched); `None` site gives `Opaque(loop)`, and an Opaque key belongs only to its own loop (invariant)

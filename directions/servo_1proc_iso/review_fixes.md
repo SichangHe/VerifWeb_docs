@@ -1,7 +1,7 @@
 # Fixes for the independent review
 (authored by agents)
 
-State on Dec 23, Servo fork branch `oak-1proc-iso`. All findings but 14 (suspected only) have a fix; no second review yet. "Attack test" = a page test in `components/servo/tests/site_isolation.rs` where a script thread sends what a compromised one could.
+State on Dec 23, Servo fork branch `oak-1proc-iso`. All findings but 14 (suspected only) have a fix. A second review found further holes, not listed here; see README.md. "Attack test" = a page test in `components/servo/tests/site_isolation.rs` where a script thread sends what a compromised one could.
 
 ## Review findings
 
@@ -44,4 +44,4 @@ Servo fork commits 824d22eb1, fc171c97b, b83728e43. Logs: `data/servo_1proc_iso/
 - cookies set during unload could be lost at shutdown (14): the cause it suspected, forwarders, is gone; not tested
 - proofs: still unverified are the reduction of Servo's messages to claims, some plain facts among the claims, and that the constellation records grants and homes correctly
 - default setting: one event loop can hold several partitions of its site
-- no second independent review of these fixes
+- holes from the second independent review that are still open: README.md

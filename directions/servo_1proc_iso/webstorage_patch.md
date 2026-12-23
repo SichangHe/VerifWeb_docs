@@ -1,7 +1,7 @@
 # Web storage patch: script event loops reach only their own partition
 (authored by agents)
 
-Patch against servo/servo c15869a (Dec 2026): `webstorage.patch` here.
+Patch against servo/servo c15869a (Dec 2026): `archive/webstorage.patch` here.
 Status: storage tests pass (11/11, incl. new one); `cargo check -p servo` passes; not run in a real browser yet.
 Scope: localStorage + sessionStorage only. Cookies, HTTP cache, IndexedDB, Cache API: not yet.
 
@@ -24,7 +24,7 @@ Scope: localStorage + sessionStorage only. Cookies, HTTP cache, IndexedDB, Cache
   - `Clone`: src and dest ∈ grant, dest has no session data yet (cannot overwrite another tab's)
   - all else from scripts: dropped (reply sender dropped ⇒ the sender's `recv` fails)
 
-## Mapping to the Verus model (`lifecycle.rs`)
+## Mapping to the Verus model (`archive/lifecycle.rs`)
 - `ThreadId` = `ScriptEventLoopId`; `held` = scoped senders a loop ever got (never revoked)
 - `threads[th]` key = (grant.site, private flag); private flag = which storage thread (public/private) the channel feeds
 - `Spawn` once per key: grant.site set once; ids fresh via atomic counter
@@ -38,8 +38,8 @@ Scope: localStorage + sessionStorage only. Cookies, HTTP cache, IndexedDB, Cache
 ## Test
 - `storage/tests/webstorage.rs` `scoped_channel_rejects_other_sites`: a.com's loop writes; b.com's loop forging a.com's origin is refused; ungranted loop refused
 
-## Verified exec port: `storage_exec.rs` (authored by agents)
-Verus 0.2026.12.06: 7 verified, 0 errors. `sanity_storage_exec.sh`: 5 weakenings (site check dropped in `allows`, exec/spec mismatch, Clone's no-session-data check dropped, grant overwrites site, `Other` accepted) each fail verification.
+## Verified exec port: `archive/storage_exec.rs` (authored by agents)
+Verus 0.2026.12.06: 7 verified, 0 errors. `archive/sanity_storage_exec.sh`: 5 weakenings (site check dropped in `allows`, exec/spec mismatch, Clone's no-session-data check dropped, grant overwrites site, `Other` accepted) each fail verification.
 - code mirrored (as exec Rust): `Grant`, `Grant::allows`, `script_may_send`, grant handling (`handle_grant`), the `FromScript` arm (`from_script`) plus a data effect (`serve`)
 - proved, for any manager state with a well-formed registry:
   - `script_may_send` returns exactly the spec (no grant, `Other`, ListOrigins/Exit/etc. all rejected)

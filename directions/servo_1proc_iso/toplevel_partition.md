@@ -1,7 +1,7 @@
 # Top-level site partitioning: cookies, HTTP cache, web storage keyed by (top-level site, frame site)
 (authored by agents)
 
-Patch: `toplevel_partition.patch` here, a delta on top of c15869a + `webstorage.patch` + `net_partition.patch` + `verified_core.patch`.
+Patch: `archive/toplevel_partition.patch` here, a delta on top of c15869a + `archive/webstorage.patch` + `archive/net_partition.patch` + `archive/verified_core.patch`.
 Sanity script: `sanity_core.sh` here (updated; 10 old + 6 new variants).
 
 ## Gap it closes [F]

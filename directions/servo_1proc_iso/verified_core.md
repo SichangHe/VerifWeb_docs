@@ -3,8 +3,8 @@
 
 First version, as of `net_partition_patch.md`. Since then the core grew (100 verified): see `loop_split.md`, `redirects.md`, `constellation_messages.md`, `review_fixes.md`. The decision functions mostly return exactly their spec, so the proofs are only as good as the specs and the unverified code that builds their inputs.
 
-Closes the "hand-written mirror" gap of `storage_exec.rs` / `net_exec.rs`.
-Patch: `verified_core.patch` here, a delta on top of c15869a + `webstorage.patch` + `net_partition.patch`.
+Closes the "hand-written mirror" gap of `archive/storage_exec.rs` / `archive/net_exec.rs`.
+Patch: `archive/verified_core.patch` here, a delta on top of c15869a + `archive/webstorage.patch` + `archive/net_partition.patch`.
 Sanity script: `sanity_core.sh` here.
 
 ## What changed
@@ -42,7 +42,7 @@ Proved for the code Servo runs, under the `lawful` assumption (below):
 - full `cargo test -p servo-net` not re-run (see `net_partition_patch.md` for the earlier run)
 
 ## Relation to the earlier mirrors
-- kept: every property of `storage_exec.rs` / `net_exec.rs` that is about the decision (accept/reject, which key, first-grant-wins, opaque ownership)
+- kept: every property of `archive/storage_exec.rs` / `archive/net_exec.rs` that is about the decision (accept/reject, which key, first-grant-wins, opaque ownership)
 - changed form: the mirrors' `serve`/`from_script` effects on an abstract `i64` store are now spec-level lemmas over any `Map<S, V>` (`lemma_storage_data_stays_in_partition`) and over the route result; they no longer pretend to be the handlers
 - dropped: the mirrors' abstract per-partition cells (cookie/cache/auth/...); in Servo the state is `state_for(key)` (unverified get-or-insert)
 - no more drift: the mirrors stay in `model/` as history; the in-tree file is the source
