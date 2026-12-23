@@ -22,11 +22,11 @@ State on Dec 23, Servo fork branch `oak-1proc-iso`. Work is paused here. "Attack
 
 ## Checks
 - Verus on `isolation_core`: 87 verified, 0 errors
+- weakened variants (`sanity_core.sh`): all 114 fail Verus. Each compiles, and each differs in verified code
 - page tests: 48/48; `servo-storage`: 15 + 22; `servo-isolation-core`: 12/12
 - `servo-net`: 408 of 409; `filemanager_thread::test_filemanager` fails in full runs, as it did before this work
 
 ## Not done
-- the weakened proof variants (`sanity_core.sh`) were not updated or rerun for the new core
 - proof weaknesses from the review: content origin is now modelled; port removal and moving more claim-building into the core were not confirmed
 - audit of every other sender a script thread holds: embedder, fonts, bluetooth, time profiler, devtools, paint, canvas, WebGPU, WebGL, WebXR
 - the other writeups still contain statements the review called unsupported
