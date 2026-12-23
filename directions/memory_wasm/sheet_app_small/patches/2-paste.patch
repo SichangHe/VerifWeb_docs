@@ -1,0 +1,154 @@
+diff --git a/base/src/user_model/clipboard.rs b/base/src/user_model/clipboard.rs
+index 0e094de3..e167814c 100644
+--- a/base/src/user_model/clipboard.rs
++++ b/base/src/user_model/clipboard.rs
+@@ -18,6 +18,7 @@ use crate::{
+ };
+ 
+ use crate::user_model::history::Diff;
++use crate::user_model::old_cells::OldCells;
+ 
+ const PARTIAL_MERGE_PASTE_ERROR: &str =
+     "Cannot paste: a merged cell partially overlaps the paste area";
+@@ -744,20 +745,24 @@ impl<'a> UserModel<'a> {
+     pub fn paste_csv_string(&mut self, area: &Area, csv: &str) -> Result<(), String> {
+         let sheet = area.sheet;
+ 
+-        // First pass: parse all records so we know the full extent before touching any cells.
+-        let mut records: Vec<Vec<String>> = Vec::new();
++        // The text is parsed twice, so that the records are never all held at once.
++        let records = || {
++            ReaderBuilder::new()
++                .delimiter(b'\t')
++                .has_headers(false)
++                .from_reader(Cursor::new(csv))
++                .into_records()
++                .flatten()
++        };
++
++        // First pass: the full extent, needed before touching any cells.
++        let mut height: i32 = 0;
+         let mut max_width: i32 = 0;
+-        let csv_reader = Cursor::new(csv);
+-        let mut reader = ReaderBuilder::new()
+-            .delimiter(b'\t')
+-            .has_headers(false)
+-            .from_reader(csv_reader);
+-        for r in reader.records().flatten() {
+-            let row_data: Vec<String> = r.iter().map(|v| v.to_string()).collect();
+-            max_width = max_width.max(row_data.len() as i32);
+-            records.push(row_data);
++        for r in records() {
++            max_width = max_width.max(r.len() as i32);
++            height += 1;
+         }
+-        if records.is_empty() {
++        if height == 0 {
+             return Ok(());
+         }
+ 
+@@ -767,7 +772,7 @@ impl<'a> UserModel<'a> {
+             row: area.row,
+             column: area.column,
+             width: max_width,
+-            height: records.len() as i32,
++            height,
+         };
+ 
+         // Merged cells in the target are replaced by the paste (or reject
+@@ -776,15 +781,18 @@ impl<'a> UserModel<'a> {
+         self.remove_merges_replaced_by_paste(&paste_area, &[], &mut diff_list)?;
+ 
+         // Capture old values BEFORE clearing so undo can restore them correctly.
+-        let mut old_values: HashMap<(i32, i32), Option<Cell>> = HashMap::new();
++        let mut old_cells = OldCells::default();
+         {
+             let ws = self.model.workbook.worksheet(sheet)?;
+-            for r in area.row..area.row + records.len() as i32 {
++            for r in area.row..area.row + height {
+                 for c in area.column..area.column + max_width {
+-                    old_values.insert((r, c), ws.cell(r, c).map(Cow::into_owned));
++                    if let Some(cell) = ws.cell(r, c) {
++                        old_cells.push(r, c, cell.into_owned());
++                    }
+                 }
+             }
+         }
++        old_cells.start_reading();
+ 
+         // Clearing the target area also removes its links: capture them for undo
+         diff_list.extend(self.range_link_diffs(&paste_area)?);
+@@ -793,10 +801,10 @@ impl<'a> UserModel<'a> {
+         // Second pass: write values and build diff list.
+         let mut row = area.row;
+         let mut last_column = area.column;
+-        for row_data in &records {
++        for record in records() {
+             let mut column = area.column;
+-            for value in row_data {
+-                let old_value = old_values.remove(&(row, column)).unwrap_or(None);
++            for value in record.iter() {
++                let old_value = old_cells.take(row, column);
+                 diff_list.push(Diff::SetCellValue {
+                     sheet,
+                     row,
+diff --git a/base/src/user_model/mod.rs b/base/src/user_model/mod.rs
+index df6433c4..fb413029 100644
+--- a/base/src/user_model/mod.rs
++++ b/base/src/user_model/mod.rs
+@@ -12,6 +12,7 @@ pub(crate) mod history;
+ mod links;
+ mod merged_cells;
+ mod named_cell_styles;
++mod old_cells;
+ mod sequence_detector;
+ mod ui;
+ mod undo_redo;
+diff --git a/base/src/user_model/old_cells.rs b/base/src/user_model/old_cells.rs
+new file mode 100644
+index 00000000..705508fe
+--- /dev/null
++++ b/base/src/user_model/old_cells.rs
+@@ -0,0 +1,42 @@
++//! The cells that a paste is about to overwrite.
++//!
++//! They are collected in target order (by row, then by column) and asked for
++//! in that same order. Only cells that exist take memory.
++
++use crate::types::Cell;
++
++#[derive(Default)]
++pub(crate) struct OldCells {
++    /// In push order until [OldCells::start_reading], then in reverse.
++    cells: Vec<(i32, i32, Cell)>,
++}
++
++impl OldCells {
++    /// Positions must be pushed in strictly increasing (row, column) order.
++    pub(crate) fn push(&mut self, row: i32, column: i32, cell: Cell) {
++        self.cells.push((row, column, cell));
++    }
++
++    /// Call once, after the last push and before the first take.
++    pub(crate) fn start_reading(&mut self) {
++        self.cells.reverse();
++    }
++
++    /// The cell pushed at this position, if any. Positions must be asked for
++    /// in strictly increasing (row, column) order.
++    pub(crate) fn take(&mut self, row: i32, column: i32) -> Option<Cell> {
++        loop {
++            let (r, c) = match self.cells.last() {
++                Some(last) => (last.0, last.1),
++                None => return None,
++            };
++            if r > row || (r == row && c > column) {
++                return None;
++            }
++            let found = self.cells.pop();
++            if r == row && c == column {
++                return found.map(|entry| entry.2);
++            }
++        }
++    }
++}

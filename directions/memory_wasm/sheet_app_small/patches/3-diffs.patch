@@ -1,0 +1,452 @@
+diff --git a/base/src/user_model/clipboard.rs b/base/src/user_model/clipboard.rs
+index e167814c..6f3b0678 100644
+--- a/base/src/user_model/clipboard.rs
++++ b/base/src/user_model/clipboard.rs
+@@ -17,7 +17,7 @@ use crate::{
+     UserModel,
+ };
+ 
+-use crate::user_model::history::Diff;
++use crate::user_model::history::{Diff, PackedDiffs};
+ use crate::user_model::old_cells::OldCells;
+ 
+ const PARTIAL_MERGE_PASTE_ERROR: &str =
+@@ -798,14 +798,19 @@ impl<'a> UserModel<'a> {
+         diff_list.extend(self.range_link_diffs(&paste_area)?);
+         self.model.range_clear_contents(&paste_area)?;
+ 
+-        // Second pass: write values and build diff list.
++        // Second pass: write values and build diff list, packed as it is built.
++        let mut diffs = PackedDiffs::new();
++        for diff in diff_list {
++            diffs.push(diff);
++        }
++        let mut link_diffs = Vec::new();
+         let mut row = area.row;
+         let mut last_column = area.column;
+         for record in records() {
+             let mut column = area.column;
+             for value in record.iter() {
+                 let old_value = old_cells.take(row, column);
+-                diff_list.push(Diff::SetCellValue {
++                diffs.push(Diff::SetCellValue {
+                     sheet,
+                     row,
+                     column,
+@@ -818,14 +823,17 @@ impl<'a> UserModel<'a> {
+                     row,
+                     column,
+                     value.to_string(),
+-                    &mut diff_list,
++                    &mut link_diffs,
+                 )?;
++                for diff in link_diffs.drain(..) {
++                    diffs.push(diff);
++                }
+                 column += 1;
+             }
+             last_column = last_column.max(column - 1);
+             row += 1;
+         }
+-        self.push_diff_list(diff_list);
++        self.push_packed_diffs(diffs);
+         // select the pasted area
+         self.set_selected_range(area.row, area.column, row - 1, last_column)?;
+         self.evaluate_if_not_paused();
+diff --git a/base/src/user_model/common.rs b/base/src/user_model/common.rs
+index 870362f9..3a88373b 100644
+--- a/base/src/user_model/common.rs
++++ b/base/src/user_model/common.rs
+@@ -25,7 +25,7 @@ use crate::{
+ };
+ 
+ use crate::user_model::history::{
+-    ColumnData, Diff, DiffList, DiffType, History, QueueDiffs, RowData,
++    ColumnData, Diff, DiffList, DiffType, History, PackedDiffs, QueueDiffs, RowData,
+ };
+ 
+ use super::border_utils::is_max_border;
+@@ -346,9 +346,15 @@ impl<'a> UserModel<'a> {
+     /// See also:
+     /// * [UserModel::redo]
+     pub fn undo(&mut self) -> Result<(), String> {
+-        if let Some(diff_list) = self.history.undo() {
+-            self.apply_undo_diff_list(&diff_list)?;
+-            self.queue_diffs(DiffType::Undo, &diff_list);
++        if let Some(diffs) = self.history.undo_stack.pop() {
++            // One diff is unpacked at a time
++            let result =
++                self.apply_undo_diff_list((0..diffs.len()).rev().map(|index| diffs.get(index)));
++            if result.is_ok() {
++                self.queue_diffs(DiffType::Undo, &diffs);
++            }
++            self.history.redo_stack.push(diffs);
++            result?;
+         };
+         Ok(())
+     }
+@@ -358,9 +364,14 @@ impl<'a> UserModel<'a> {
+     /// See also:
+     /// * [UserModel::redo]
+     pub fn redo(&mut self) -> Result<(), String> {
+-        if let Some(diff_list) = self.history.redo() {
+-            self.apply_diff_list(&diff_list)?;
+-            self.queue_diffs(DiffType::Redo, &diff_list);
++        if let Some(diffs) = self.history.redo_stack.pop() {
++            // One diff is unpacked at a time
++            let result = self.apply_diff_list((0..diffs.len()).map(|index| diffs.get(index)));
++            if result.is_ok() {
++                self.queue_diffs(DiffType::Redo, &diffs);
++            }
++            self.history.undo_stack.push(diffs);
++            result?;
+         };
+         Ok(())
+     }
+@@ -434,9 +445,9 @@ impl<'a> UserModel<'a> {
+         if let Ok(queue_diffs_list) = bitcode::decode::<Vec<QueueDiffs>>(diff_list_str) {
+             for queue_diff in queue_diffs_list {
+                 if matches!(queue_diff.r#type, DiffType::Redo) {
+-                    self.apply_diff_list(&queue_diff.list)?;
++                    self.apply_diff_list(queue_diff.list.iter())?;
+                 } else {
+-                    self.apply_undo_diff_list(&queue_diff.list)?;
++                    self.apply_undo_diff_list(queue_diff.list.iter().rev())?;
+                 }
+             }
+         } else {
+@@ -2502,15 +2513,24 @@ impl<'a> UserModel<'a> {
+     }
+ 
+     pub(crate) fn push_diff_list(&mut self, diff_list: DiffList) {
+-        self.queue_diffs(DiffType::Redo, &diff_list);
+-        self.history.push(diff_list);
++        let mut diffs = PackedDiffs::new();
++        for diff in diff_list {
++            diffs.push(diff);
++        }
++        self.push_packed_diffs(diffs);
++    }
++
++    pub(crate) fn push_packed_diffs(&mut self, mut diffs: PackedDiffs) {
++        diffs.finish();
++        self.queue_diffs(DiffType::Redo, &diffs);
++        self.history.push(diffs);
+     }
+ 
+-    fn queue_diffs(&mut self, r#type: DiffType, diff_list: &DiffList) {
++    fn queue_diffs(&mut self, r#type: DiffType, diffs: &PackedDiffs) {
+         if !self.send_queue_disabled {
+             self.send_queue.push(QueueDiffs {
+                 r#type,
+-                list: diff_list.clone(),
++                list: diffs.to_diff_list(),
+             });
+         }
+     }
+diff --git a/base/src/user_model/history.rs b/base/src/user_model/history.rs
+index fafd779f..a707d1ac 100644
+--- a/base/src/user_model/history.rs
++++ b/base/src/user_model/history.rs
+@@ -2,6 +2,8 @@ use std::collections::HashMap;
+ 
+ use bitcode::{Decode, Encode};
+ 
++use super::packed_list::{Change, PackedList};
++
+ use crate::{
+     actions::DisplacedFormula,
+     autofilters::types::AutoFilter,
+@@ -373,36 +375,80 @@ pub(crate) enum Diff {
+ 
+ pub(crate) type DiffList = Vec<Diff>;
+ 
+-#[derive(Default)]
+-pub(crate) struct History {
+-    pub(crate) undo_stack: Vec<DiffList>,
+-    pub(crate) redo_stack: Vec<DiffList>,
+-}
++/// A [DiffList] in its compact form, as the history keeps it.
++pub(crate) struct PackedDiffs(PackedList<Diff, Cell>);
+ 
+-impl History {
+-    pub fn push(&mut self, diff_list: DiffList) {
+-        self.undo_stack.push(diff_list);
+-        self.redo_stack = vec![];
++impl PackedDiffs {
++    pub(crate) fn new() -> Self {
++        PackedDiffs(PackedList::new())
++    }
++
++    pub(crate) fn len(&self) -> usize {
++        self.0.len()
+     }
+ 
+-    pub fn undo(&mut self) -> Option<Vec<Diff>> {
+-        match self.undo_stack.pop() {
+-            Some(diff_list) => {
+-                self.redo_stack.push(diff_list.clone());
+-                Some(diff_list)
+-            }
+-            None => None,
++    pub(crate) fn push(&mut self, diff: Diff) {
++        self.0.push(match diff {
++            Diff::SetCellValue {
++                sheet,
++                row,
++                column,
++                new_value,
++                old_value,
++            } if self.0.fits(new_value.len()) => Change::Edit {
++                sheet,
++                row,
++                column,
++                value: new_value,
++                old: (*old_value).map(Box::new),
++            },
++            other => Change::Other(other),
++        });
++    }
++
++    /// The diff at `index`, which must be less than `len()`.
++    pub(crate) fn get(&self, index: usize) -> Diff {
++        match self.0.get(index) {
++            Change::Edit {
++                sheet,
++                row,
++                column,
++                value,
++                old,
++            } => Diff::SetCellValue {
++                sheet,
++                row,
++                column,
++                new_value: value,
++                old_value: Box::new(old.map(|cell| *cell)),
++            },
++            Change::Other(diff) => diff,
+         }
+     }
+ 
+-    pub fn redo(&mut self) -> Option<Vec<Diff>> {
+-        match self.redo_stack.pop() {
+-            Some(diff_list) => {
+-                self.undo_stack.push(diff_list.clone());
+-                Some(diff_list)
+-            }
+-            None => None,
++    pub(crate) fn to_diff_list(&self) -> DiffList {
++        let mut list = Vec::with_capacity(self.len());
++        for index in 0..self.len() {
++            list.push(self.get(index));
+         }
++        list
++    }
++
++    pub(crate) fn finish(&mut self) {
++        self.0.finish();
++    }
++}
++
++#[derive(Default)]
++pub(crate) struct History {
++    pub(crate) undo_stack: Vec<PackedDiffs>,
++    pub(crate) redo_stack: Vec<PackedDiffs>,
++}
++
++impl History {
++    pub fn push(&mut self, diff_list: PackedDiffs) {
++        self.undo_stack.push(diff_list);
++        self.redo_stack = vec![];
+     }
+ }
+ 
+diff --git a/base/src/user_model/mod.rs b/base/src/user_model/mod.rs
+index fb413029..6cae5790 100644
+--- a/base/src/user_model/mod.rs
++++ b/base/src/user_model/mod.rs
+@@ -13,6 +13,7 @@ mod links;
+ mod merged_cells;
+ mod named_cell_styles;
+ mod old_cells;
++mod packed_list;
+ mod sequence_detector;
+ mod ui;
+ mod undo_redo;
+diff --git a/base/src/user_model/packed_list.rs b/base/src/user_model/packed_list.rs
+new file mode 100644
+index 00000000..0d4f253d
+--- /dev/null
++++ b/base/src/user_model/packed_list.rs
+@@ -0,0 +1,118 @@
++//! A compact list of changes, as the undo and redo stacks keep them.
++//!
++//! Most changes in a long list are cell edits. An edit takes a small fixed
++//! slot and its text goes into one buffer shared by the list. Any other change
++//! is boxed, so that its size does not set the size of every slot.
++//!
++//! The list is a sequence of [Change]s: [PackedList::get] returns what
++//! [PackedList::push] was given, in order.
++
++/// A change as it goes in and comes out. `R` is any other kind of change and
++/// `C` what an edited cell held before.
++#[derive(Clone)]
++pub(crate) enum Change<R, C> {
++    Edit {
++        sheet: u32,
++        row: i32,
++        column: i32,
++        value: String,
++        old: Option<Box<C>>,
++    },
++    Other(R),
++}
++
++enum Slot<R, C> {
++    Edit {
++        sheet: u32,
++        row: i32,
++        column: i32,
++        old: Option<Box<C>>,
++    },
++    Other(Box<R>),
++}
++
++pub(crate) struct PackedList<R, C> {
++    slots: Vec<Slot<R, C>>,
++    /// `ends[i]` is where the text of slot `i` ends; it starts where the text
++    /// of the slot before ends.
++    ends: Vec<u32>,
++    text: Vec<u8>,
++}
++
++impl<R: Clone, C: Clone> PackedList<R, C> {
++    pub(crate) fn new() -> Self {
++        PackedList {
++            slots: Vec::new(),
++            ends: Vec::new(),
++            text: Vec::new(),
++        }
++    }
++
++    pub(crate) fn len(&self) -> usize {
++        self.slots.len()
++    }
++
++    /// `change` must not be an edit whose text would take the buffer past
++    /// `u32::MAX` bytes; see [PackedList::fits].
++    pub(crate) fn push(&mut self, change: Change<R, C>) {
++        match change {
++            Change::Edit {
++                sheet,
++                row,
++                column,
++                value,
++                old,
++            } => {
++                self.text.extend_from_slice(value.as_bytes());
++                self.slots.push(Slot::Edit {
++                    sheet,
++                    row,
++                    column,
++                    old,
++                });
++            }
++            Change::Other(other) => self.slots.push(Slot::Other(Box::new(other))),
++        }
++        self.ends.push(self.text.len() as u32);
++    }
++
++    /// Whether an edit with this many bytes of text can be pushed.
++    pub(crate) fn fits(&self, n_bytes: usize) -> bool {
++        n_bytes <= u32::MAX as usize - self.text.len()
++    }
++
++    /// Gives back spare capacity, when nothing more will be pushed.
++    pub(crate) fn finish(&mut self) {
++        self.slots.shrink_to_fit();
++        self.ends.shrink_to_fit();
++        self.text.shrink_to_fit();
++    }
++
++    /// The change at `index`, which must be less than `len()`.
++    pub(crate) fn get(&self, index: usize) -> Change<R, C> {
++        match &self.slots[index] {
++            Slot::Edit {
++                sheet,
++                row,
++                column,
++                old,
++            } => {
++                let start = if index == 0 {
++                    0
++                } else {
++                    self.ends[index - 1] as usize
++                };
++                let end = self.ends[index] as usize;
++                Change::Edit {
++                    sheet: *sheet,
++                    row: *row,
++                    column: *column,
++                    // Always valid: the bytes are those of one pushed `String`
++                    value: String::from_utf8(self.text[start..end].to_vec()).unwrap_or_default(),
++                    old: old.clone(),
++                }
++            }
++            Slot::Other(other) => Change::Other((**other).clone()),
++        }
++    }
++}
+diff --git a/base/src/user_model/undo_redo.rs b/base/src/user_model/undo_redo.rs
+index fa29b303..ee4a9e35 100644
+--- a/base/src/user_model/undo_redo.rs
++++ b/base/src/user_model/undo_redo.rs
+@@ -1,5 +1,7 @@
+ #![deny(missing_docs)]
+ 
++use std::borrow::Borrow;
++
+ use crate::{
+     autofilters::sort::inverse_row_order,
+     cf_types::ConditionalFormatting,
+@@ -11,14 +13,19 @@ use crate::{
+ };
+ 
+ use crate::user_model::common::selected_sheet_after_move;
+-use crate::user_model::history::{Diff, DiffList};
++use crate::user_model::history::Diff;
+ 
+ impl<'a> UserModel<'a> {
+-    pub(super) fn apply_undo_diff_list(&mut self, diff_list: &DiffList) -> Result<(), String> {
++    /// `diffs` are those of a diff list from the last to the first.
++    pub(super) fn apply_undo_diff_list<D: Borrow<Diff>>(
++        &mut self,
++        diffs: impl Iterator<Item = D>,
++    ) -> Result<(), String> {
+         let mut needs_evaluation = false;
+         // The sheet in which rows or columns were hidden, if any
+         let mut hidden_in_sheet = None;
+-        for diff in diff_list.iter().rev() {
++        for diff in diffs {
++            let diff: &Diff = diff.borrow();
+             match diff {
+                 Diff::SetCellValue {
+                     sheet,
+@@ -748,11 +755,15 @@ impl<'a> UserModel<'a> {
+     }
+ 
+     /// Applies diff list
+-    pub(super) fn apply_diff_list(&mut self, diff_list: &DiffList) -> Result<(), String> {
++    pub(super) fn apply_diff_list<D: Borrow<Diff>>(
++        &mut self,
++        diffs: impl Iterator<Item = D>,
++    ) -> Result<(), String> {
+         let mut needs_evaluation = false;
+         // The sheet in which rows or columns were hidden, if any
+         let mut hidden_in_sheet = None;
+-        for diff in diff_list {
++        for diff in diffs {
++            let diff: &Diff = diff.borrow();
+             match diff {
+                 Diff::SetCellValue {
+                     sheet,

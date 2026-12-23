@@ -1,0 +1,13 @@
+diff --git a/src/main.rs b/src/main.rs
+index 600de84..c7577cf 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -23,6 +23,8 @@ fn main() {
+ 
+ fn new_model() -> Model {
+     let mut model = UserModel::new_empty("book", "en", "UTC", "en").expect("empty workbook");
++    // No peers: nothing would ever read the queue of changes.
++    model.disable_send_queue();
+     model.set_window_width(VIEW_WIDTH - HEADER_WIDTH);
+     model.set_window_height(VIEW_HEIGHT - ROW_HEIGHT);
+     model

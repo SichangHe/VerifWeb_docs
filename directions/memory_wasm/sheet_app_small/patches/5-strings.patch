@@ -1,0 +1,196 @@
+diff --git a/base/src/lib.rs b/base/src/lib.rs
+index 31408384..edb7d01b 100644
+--- a/base/src/lib.rs
++++ b/base/src/lib.rs
+@@ -40,6 +40,7 @@ pub mod locale;
+ pub mod new_empty;
+ pub mod number_format;
+ pub mod sheet_data;
++mod string_index;
+ pub mod themes;
+ pub mod types;
+ pub mod worksheet;
+diff --git a/base/src/model.rs b/base/src/model.rs
+index bf016505..a52b1c90 100644
+--- a/base/src/model.rs
++++ b/base/src/model.rs
+@@ -7,6 +7,7 @@ use std::vec::Vec;
+ 
+ use crate::arithmetic::power;
+ use crate::expressions::parser::static_analysis::run_static_analysis_on_node;
++use crate::string_index::StringIndex;
+ use crate::{
+     calc_result::{CalcResult, Range},
+     cell::CellValue,
+@@ -242,7 +243,7 @@ pub struct Model<'a> {
+     /// the function is local to, lowercase name)
+     pub(crate) parsed_named_functions: HashMap<(Option<u32>, String), (Vec<NamedVariable>, Node)>,
+     /// An optimization to lookup strings faster
+-    pub(crate) shared_strings: HashMap<String, usize>,
++    pub(crate) shared_strings: StringIndex,
+     /// An instance of the parser
+     pub(crate) parser: Parser<'a>,
+     /// The locale of the model
+@@ -2154,10 +2155,7 @@ impl<'a> Model<'a> {
+             language,
+         );
+         parser.set_named_functions(workbook.get_named_functions_with_scope());
+-        let mut shared_strings = HashMap::new();
+-        for (index, s) in workbook.shared_strings.iter().enumerate() {
+-            shared_strings.insert(s.to_string(), index);
+-        }
++        let shared_strings = StringIndex::from_strings(&workbook.shared_strings);
+ 
+         let mut model = Model {
+             workbook,
+@@ -3206,19 +3204,23 @@ impl<'a> Model<'a> {
+         value: &str,
+         style: i32,
+     ) -> Result<(), String> {
+-        match self.shared_strings.get(value) {
++        match self
++            .shared_strings
++            .get(&self.workbook.shared_strings, value)
++        {
+             Some(string_index) => {
+                 self.workbook.worksheet_mut(sheet)?.set_cell_with_string(
+                     row,
+                     column,
+-                    *string_index as i32,
++                    string_index as i32,
+                     style,
+                 )?;
+             }
+             None => {
+                 let string_index = self.workbook.shared_strings.len();
+                 self.workbook.shared_strings.push(value.to_string());
+-                self.shared_strings.insert(value.to_string(), string_index);
++                self.shared_strings
++                    .insert(&self.workbook.shared_strings, string_index);
+                 self.workbook.worksheet_mut(sheet)?.set_cell_with_string(
+                     row,
+                     column,
+diff --git a/base/src/new_empty.rs b/base/src/new_empty.rs
+index 0a741c63..0483d2c0 100644
+--- a/base/src/new_empty.rs
++++ b/base/src/new_empty.rs
+@@ -2,6 +2,7 @@ use chrono::DateTime;
+ 
+ use std::collections::HashMap;
+ 
++use crate::string_index::StringIndex;
+ use crate::{
+     calc_result::Range,
+     expressions::{
+@@ -763,7 +764,7 @@ impl<'a> Model<'a> {
+ 
+         let mut model = Model {
+             workbook,
+-            shared_strings: HashMap::new(),
++            shared_strings: StringIndex::new(),
+             parsed_formulas,
+             shared_formula_lookup: Vec::new(),
+             parsed_defined_names: HashMap::new(),
+diff --git a/base/src/string_index.rs b/base/src/string_index.rs
+new file mode 100644
+index 00000000..a339cc5b
+--- /dev/null
++++ b/base/src/string_index.rs
+@@ -0,0 +1,97 @@
++//! Which shared string has a given text.
++//!
++//! The index holds no text of its own: only positions in the list of shared
++//! strings, which every operation is given. The list may only grow, and every
++//! string added to it must be [inserted](StringIndex::insert), in order.
++//!
++//! [StringIndex::get]`(strings, text)` is then the largest position whose string
++//! equals `text`, or `None` if there is none.
++
++use std::collections::hash_map::RandomState;
++use std::hash::BuildHasher;
++
++pub(crate) struct StringIndex {
++    /// Open addressing with linear probing. 0 is a free slot, anything else is
++    /// a position plus one. The length is zero or a power of two, and at most
++    /// three quarters of the slots are taken.
++    slots: Vec<u32>,
++    used: usize,
++    hasher: RandomState,
++}
++
++impl StringIndex {
++    pub(crate) fn new() -> Self {
++        StringIndex {
++            slots: Vec::new(),
++            used: 0,
++            hasher: RandomState::new(),
++        }
++    }
++
++    pub(crate) fn from_strings(strings: &[String]) -> Self {
++        let mut index = StringIndex::new();
++        let mut position = 0;
++        while position < strings.len() {
++            index.insert(strings, position);
++            position += 1;
++        }
++        index
++    }
++
++    /// The slot that has a string equal to `text`, or else the free slot where
++    /// it would go. `slots` must not be empty.
++    fn probe(&self, strings: &[String], text: &str) -> usize {
++        let mask = self.slots.len() - 1;
++        let mut slot = self.hasher.hash_one(text) as usize & mask;
++        loop {
++            let entry = self.slots[slot];
++            if entry == 0 || strings[entry as usize - 1] == text {
++                return slot;
++            }
++            slot = (slot + 1) & mask;
++        }
++    }
++
++    pub(crate) fn get(&self, strings: &[String], text: &str) -> Option<usize> {
++        if self.slots.is_empty() {
++            return None;
++        }
++        let entry = self.slots[self.probe(strings, text)];
++        if entry == 0 {
++            None
++        } else {
++            Some(entry as usize - 1)
++        }
++    }
++
++    /// Records `strings[position]`, in place of an equal string if there is one.
++    /// `position` must be less than `u32::MAX`.
++    pub(crate) fn insert(&mut self, strings: &[String], position: usize) {
++        if (self.used + 1) * 4 > self.slots.len() * 3 {
++            self.grow(strings);
++        }
++        let slot = self.probe(strings, &strings[position]);
++        if self.slots[slot] == 0 {
++            self.used += 1;
++        }
++        self.slots[slot] = position as u32 + 1;
++    }
++
++    fn grow(&mut self, strings: &[String]) {
++        let size = if self.slots.is_empty() {
++            8
++        } else {
++            self.slots.len() * 2
++        };
++        let old = std::mem::replace(&mut self.slots, vec![0; size]);
++        let mut i = 0;
++        while i < old.len() {
++            let entry = old[i];
++            if entry != 0 {
++                let slot = self.probe(strings, &strings[entry as usize - 1]);
++                self.slots[slot] = entry;
++            }
++            i += 1;
++        }
++    }
++}

@@ -1,0 +1,92 @@
+diff --git a/base/src/user_model/common.rs b/base/src/user_model/common.rs
+index 1d489cd1..870362f9 100644
+--- a/base/src/user_model/common.rs
++++ b/base/src/user_model/common.rs
+@@ -229,6 +229,8 @@ pub struct UserModel<'a> {
+     pub(crate) model: Model<'a>,
+     history: History,
+     send_queue: Vec<QueueDiffs>,
++    /// Set by [UserModel::disable_send_queue]: no diffs are queued for peers.
++    send_queue_disabled: bool,
+     pause_evaluation: bool,
+     /// What the user is looking at: selected sheet, selection and scroll
+     /// position of each sheet, window size. Runtime state only: it is not
+@@ -270,6 +272,7 @@ impl<'a> UserModel<'a> {
+             model,
+             history: History::default(),
+             send_queue: vec![],
++            send_queue_disabled: false,
+             pause_evaluation: false,
+             view: WorkbookView::default(),
+         };
+@@ -292,6 +295,7 @@ impl<'a> UserModel<'a> {
+             model,
+             history: History::default(),
+             send_queue: vec![],
++            send_queue_disabled: false,
+             pause_evaluation: false,
+             view: WorkbookView::default(),
+         })
+@@ -344,10 +348,7 @@ impl<'a> UserModel<'a> {
+     pub fn undo(&mut self) -> Result<(), String> {
+         if let Some(diff_list) = self.history.undo() {
+             self.apply_undo_diff_list(&diff_list)?;
+-            self.send_queue.push(QueueDiffs {
+-                r#type: DiffType::Undo,
+-                list: diff_list.clone(),
+-            });
++            self.queue_diffs(DiffType::Undo, &diff_list);
+         };
+         Ok(())
+     }
+@@ -359,10 +360,7 @@ impl<'a> UserModel<'a> {
+     pub fn redo(&mut self) -> Result<(), String> {
+         if let Some(diff_list) = self.history.redo() {
+             self.apply_diff_list(&diff_list)?;
+-            self.send_queue.push(QueueDiffs {
+-                r#type: DiffType::Redo,
+-                list: diff_list.clone(),
+-            });
++            self.queue_diffs(DiffType::Redo, &diff_list);
+         };
+         Ok(())
+     }
+@@ -404,6 +402,14 @@ impl<'a> UserModel<'a> {
+         self.model.evaluate()
+     }
+ 
++    /// For an application with no peers, which never calls
++    /// [UserModel::flush_send_queue]: the queue would only grow. Drops what is
++    /// queued and queues nothing from now on.
++    pub fn disable_send_queue(&mut self) {
++        self.send_queue_disabled = true;
++        self.send_queue = vec![];
++    }
++
+     /// Returns the list of pending diffs and removes them from the queue
+     ///
+     /// This is used together with [apply_external_diffs](UserModel::apply_external_diffs) to keep two remote models
+@@ -2496,13 +2502,19 @@ impl<'a> UserModel<'a> {
+     }
+ 
+     pub(crate) fn push_diff_list(&mut self, diff_list: DiffList) {
+-        self.send_queue.push(QueueDiffs {
+-            r#type: DiffType::Redo,
+-            list: diff_list.clone(),
+-        });
++        self.queue_diffs(DiffType::Redo, &diff_list);
+         self.history.push(diff_list);
+     }
+ 
++    fn queue_diffs(&mut self, r#type: DiffType, diff_list: &DiffList) {
++        if !self.send_queue_disabled {
++            self.send_queue.push(QueueDiffs {
++                r#type,
++                list: diff_list.clone(),
++            });
++        }
++    }
++
+     pub(super) fn evaluate_if_not_paused(&mut self) {
+         if !self.pause_evaluation {
+             self.model.evaluate();
