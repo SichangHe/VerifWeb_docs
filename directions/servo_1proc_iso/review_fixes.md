@@ -24,7 +24,7 @@ State on Dec 23, Servo fork branch `oak-1proc-iso`. All findings but 14 (suspect
 ## Checks
 - Verus on `isolation_core`: 94 verified, 0 errors
 - weakened variants (`sanity_core.sh`): all 141 fail Verus. Each compiles, and each differs in verified code
-- page tests: 58/58; `servo-storage`: 15 + 22; `servo-isolation-core`: 14/14
+- page tests: 58/58 in each of six full runs, after two races in the tests themselves were fixed; `servo-storage`: 15 + 22; `servo-isolation-core`: 14/14
 - `servo-net`: 408 of 409; `filemanager_thread::test_filemanager` fails in full runs, as it did before this work
 
 ## Not done
