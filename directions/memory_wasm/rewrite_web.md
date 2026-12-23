@@ -11,9 +11,10 @@ First try on 2 real sites (Dec 23): [rewrite_try/README.md](rewrite_try/README.m
 
 ## Takeaways
 
-1. No found work does the whole loop: rewrite a live site from its fetched JS → check equivalence by automated interaction → report memory saved (fact: none found; Google Scholar was unavailable, see Method)
+1. No found work does the whole loop: rewrite a live site from its fetched JS → check equivalence by automated interaction → report memory saved (fact: none found, including in a Google Scholar pass on Dec 23, first result page per query only; see Scholar pass)
+   - closest: RecreationWorld has agents re-implement a running reference app and tests behavior against it, but bars them from its code and does not measure memory
 2. Each piece exists separately (fact):
-   - LLM web code generation: from screenshots or prototypes, judged visually, not against a running original
+   - LLM web code generation: from screenshots or prototypes, judged visually, not against a running original (exception found Dec 23: RecreationWorld, see Scholar pass)
    - differential testing of LLM translations: for libraries/CLIs (C→Rust, TS→Rust), not for web UIs
    - web bloat: measures unused JS (~70% of functions unused per Muzeel [S]) or proposes lighter variants, but not "the same app, rewritten lean"
 3. What would be new (inference):
@@ -70,6 +71,62 @@ First try on 2 real sites (Dec 23): [rewrite_try/README.md](rewrite_try/README.m
 - "Stop Trying to Make Fetch Happen: Towards a Modality-Aware ..." ACM 2026 [S], https://dl.acm.org/doi/pdf/10.1145/3777912.3839788
   - per snippet: 17–98% fewer bytes, 39–76% less CPU, 11–53% less memory; authors/venue not captured (ACM 403)
 
+## Scholar pass (Dec 23)
+
+14 Scholar pages, first result page each. Queries, in order:
+
+1. `LLM rewrite website JavaScript equivalence differential testing` (mostly noise)
+2. `web page memory usage JavaScript bloat reduction`
+3. `automatically migrating web application framework behavior preserving LLM`
+4. `record replay web application regression testing equivalence DOM comparison LLM migration`
+5. `JavaScript framework memory overhead measurement React`
+6. `LLM code translation web application user interface equivalence GUI testing`
+7. `"web bloat" memory low-end devices`
+8. cited-by of Muzeel (page 1 of 4)
+9. WebMedic title search, then 10. its cited-by (page 1 of 3)
+11. `program synthesis of websites from an existing running web application` (noise)
+12. `LLM agent rewrite webpage JavaScript lightweight preserving functionality`
+13. `coding agents clone live website behavioral equivalence benchmark reimplement web app`
+14. `LLM agent reimplement existing web application from minified JavaScript verify by GUI exploration`
+
+Does anything do the whole loop? None found (fact, within these pages; Design2Code and Lacuna cited-by were not searched).
+
+New works ("differs" lines are my reading of the abstract or snippet):
+
+- Bai et al., "RecreationWorld: Scalable and Verifiable Environments for Hybrid Computer-Use Agents", arXiv 2609.22000, 2026, https://arxiv.org/abs/2609.22000
+  - [V] "given a running reference, an agent must discover its behavior and build a faithful implementation with no prescribed workflow."
+  - differs (full text checked): agents see only the running app and are kept from its source, "Without isolation, an agent could read reference source code or build artifacts" [V]; ours starts from the served code. The word "memory" does not occur in the paper. Its tests are written and reviewed per app; ours are random action replays.
+  - it is a benchmark and training environment on open-source apps. Its result is a warning for us: "passes all programmatic tests on just 2.8% of tasks" [V]
+- Pandey et al., "MAML: Towards a Faster Web in Developing Regions", WWW 2025, arXiv 2502.15708, https://arxiv.org/abs/2502.15708
+  - [V] "We benchmark MAML in terms of page load times and sizes, using a translator which can automatically port any webpage to MAML."
+  - differs: ports pages to a new lean language; abstract reports speed and size, not memory or automated behavior testing
+- Busch, Bainczyk, Steffen, "Towards LLM-Based System Migration in Language-Driven Engineering", 2024 (Engineering of Computer-Based Systems), https://link.springer.com/chapter/10.1007/978-3-031-49252-5_14
+  - [V] "this allows to easily test the correctness of migration by learning the difference automaton for the generated products of the source and the target system of the migration."
+  - differs: JS to TS migration of their own game generator; the difference automaton is a candidate oracle for us
+- Liu, Yang, Zhang, Xie, "Understanding Automated Web GUI Testing: An Empirical Study Across Exploration Strategies and State Abstractions", arXiv 2606.16650, 2026, https://arxiv.org/abs/2606.16650
+  - [V] "We also find that code coverage is weakly correlated with failure-revealing ability"
+  - differs: tests one app, no original vs rewrite; so coverage alone is a weak answer to "did you drop features?"
+- Naseer, Benson, "JS Capsules: A Framework for Capturing Fine-grained JavaScript Memory Measurements for the Mobile Web", Proc. ACM Meas. Anal. Comput. Syst., 2023, https://doi.org/10.1145/3579327
+  - [V] (publisher's abstract as deposited in Crossref) "our measurements show that the memory implications of JavaScript extends far beyond V8"
+  - differs: measurement only; supports measuring renderer memory, not just JS heap
+- Ghosh, Pal (as shown), "Source-Grounded Executable Evaluation of Software-Migration Agents", OpenReview, https://openreview.net/forum?id=1CdTx1fkTw
+  - [S] "deterministic DOM postcondition, missed by the static and LLM-…"
+  - differs: evaluates migration agents; full abstract not read (browser check)
+- O'Hagan, Wilson, McGill, "WebPerceptor: An Open Source Chromium Plugin for Real-Time LLM-Based In-Line, In-Browser Re-Writing of Website Content", CHI EA 2026, https://dl.acm.org/doi/abs/10.1145/3772363.3798730
+  - [S] "LLM (ie an Ollama served model with a lightweight Node.js …"
+  - differs: by title, rewrites page content in the browser, not the app's code
+- Saarinen et al., "Understanding and mitigating webpage data bloat: Causes and preventive measures", ACM SIGENERGY (as shown, truncated), 2024, https://dl.acm.org/doi/abs/10.1145/3727200.3727216
+  - [S] "These include removing unused CSS and JavaScript…"
+  - differs: bytes transferred and preventive advice, no rewrite
+- Pati, Zaki, "Evaluating the efficacy of Next. js: A comparative analysis with React. js on performance, SEO, and global network equity", WWW Companion 2025, https://dl.acm.org/doi/abs/10.1145/3701716.3715565
+  - [S] "This paper investigates the efficacy of Next. js as a framework addressing the challenges posed by React. js"
+  - differs: framework comparison, not a behavior-checked rewrite
+- Greiner et al., "LLM-Based Legacy Application Re-engineering Platform: An Experience Report of Migrating a Web Application", Proc. 2nd workshop (AI for Software Modernization), 2026, https://dl.acm.org/doi/abs/10.1145/3843775.3844548
+  - [S] "migrate front-ends to a novel technology stack automatically."
+  - differs: modernization from source, no memory goal seen in the snippet
+
+Update on an entry in section 4: "Stop Trying to Make Fetch Happen" is by Habib, Balachandran, Demir, Durumeric, IMC 2026 (Crossref).
+
 ## Proposed pilot (no CPU-heavy work; a few browser runs)
 
 1. sites (opinion): 3 tiers, all with public code or offline-capable, so the server is not a confound
@@ -94,7 +151,10 @@ First try on 2 real sites (Dec 23): [rewrite_try/README.md](rewrite_try/README.m
 
 ## Method
 
-- Google Scholar: curl got a "Verifying..." interstitial; headless Chrome got reCAPTCHA ("unusual traffic", IP 68.181.216.61); the subagent clicked the checkbox, did 2 image rounds ("cars"), stayed blocked, stopped
-  - human steps: open https://scholar.google.com in a normal browser, run `"website" LLM rewrite JavaScript equivalence differential testing` and `web page memory bloat JavaScript lightweight rewrite`; use "Cited by" on Design2Code, Muzeel, Lacuna
+- Google Scholar, Dec 10: blocked (curl interstitial; headless Chrome reCAPTCHA, 2 image rounds, still blocked)
+- Google Scholar, Dec 23: worked in the PB browser; one reCAPTCHA on the first query
+  - attempt 1 `pb-captcha-solve` (audio) crashed: `cpu-run` not found on this machine
+  - attempt 2 image challenge solved by the agent; no CAPTCHA in the 13 later searches
+  - not done: cited-by of Design2Code and Lacuna
 - a ChatGPT (pb-ai-search) survey was started but did not finish; not used
 - no papers were added to paper_collection (only abstracts read)
