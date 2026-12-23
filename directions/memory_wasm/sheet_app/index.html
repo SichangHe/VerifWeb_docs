@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Sheet</title>
+<link rel="icon" href="data:,">
+<style>
+body { margin: 0; font: 13px sans-serif; }
+.bar, .tabs { display: flex; gap: 4px; align-items: center; height: 32px; padding: 0 4px; }
+.name { width: 70px; }
+.formula { flex: 1; }
+.grid { position: relative; width: 1200px; height: 700px; overflow: auto; outline: none; user-select: none; }
+.cell, .head { position: absolute; box-sizing: border-box; height: 28px; line-height: 27px; overflow: hidden; white-space: pre; padding: 0 3px; border-right: 1px solid #ddd; border-bottom: 1px solid #ddd; }
+.head { background: #f3f3f3; text-align: center; z-index: 1; }
+.corner { z-index: 2; }
+.selected { background: #dbe9ff; }
+.active { outline: 2px solid #1a73e8; outline-offset: -2px; }
+.resize { position: absolute; top: 0; right: 0; width: 6px; height: 100%; cursor: col-resize; }
+.tabs .current { font-weight: bold; }
+</style>
+<div id="main"></div>
+<script type="module">
+import init from "./pkg/sheet_app.js";
+window.__wasm = await init();
+</script>

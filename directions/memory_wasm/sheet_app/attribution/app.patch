@@ -1,0 +1,41 @@
+diff --git a/src/main.rs b/src/main.rs
+index 600de84..51475b9 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -15,9 +15,12 @@ const HEADER_WIDTH: f64 = 60.0;
+ const VIEW_WIDTH: f64 = 1200.0;
+ const VIEW_HEIGHT: f64 = 700.0;
+ 
++mod probe;
++
+ type Model = UserModel<'static>;
+ 
+ fn main() {
++    let _ = ironcalc_base::CHECK.set(probe::checkpoint);
+     dioxus::launch(app);
+ }
+ 
+@@ -183,6 +186,7 @@ fn app() -> Element {
+                 focus(formula);
+             }
+             Key::F2 => focus(formula),
++            Key::F9 => web_sys_log(&format!("PROBE {}", model.write().probe(&probe::heap_live))),
+             _ => {}
+         }
+     };
+@@ -198,6 +202,7 @@ fn app() -> Element {
+         else {
+             return;
+         };
++        probe::checkpoint("0 text");
+         let view = model.peek().get_selected_view();
+         let area = Area {
+             sheet: view.sheet,
+@@ -207,6 +212,7 @@ fn app() -> Element {
+             height: 1,
+         };
+         report(model.write().paste_csv_string(&area, &text));
++        probe::checkpoint("8 returned");
+     };
+ 
+     let copy = move |event: ClipboardEvent| {
