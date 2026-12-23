@@ -214,12 +214,20 @@ run "MSG unknown pipeline accepted" "                Some(home) => home.event_lo
 run "MSG owner not compared" "                Some(owner) => owner.eq(&el),
                 None => true," "                Some(owner) => true,
                 None => true,"
-run "MSG id in another namespace" "                Some(owner) => owner.eq(&el),
-                None => false," "                Some(owner) => true,
-                None => false,"
-run "MSG id in no namespace" "                Some(owner) => owner.eq(&el),
-                None => false," "                Some(owner) => owner.eq(&el),
-                None => true,"
+run "MSG id in another namespace" "        match self.namespaces.get(namespace) {
+            Some(owner) => owner.eq(&el)," "        match self.namespaces.get(namespace) {
+            Some(owner) => true,"
+run "MSG id in no namespace" "            Some(owner) => owner.eq(&el),
+            None => false,
+        }
+    }
+
+    fn claim_holds" "            Some(owner) => owner.eq(&el),
+            None => true,
+        }
+    }
+
+    fn claim_holds"
 run "MSG other browsing context group reached" "Claim::Reach(group) => group.is_none() || same_site(group, &source.group)," "Claim::Reach(group) => true,"
 run "MSG origin not compared" "Claim::Origin(site) => site.is_none() || same_site(site, &source.granted)," "Claim::Origin(site) => true,"
 run "MSG origin of the URL accepted" "Claim::Origin(site) => site.is_none() || same_site(site, &source.granted)," "Claim::Origin(site) => site.is_none() || same_site(site, &source.granted) || same_site(site, &source.url),"
@@ -258,19 +266,70 @@ run "MSG spec: any worker speaks for a pipeline" "let client = self.workers.cont
 run "MSG spec: named pipeline unchecked" "Claim::Pipeline(p) => self.homes.contains_key(p) && self.homes[p].event_loop == el," "Claim::Pipeline(p) => self.homes.contains_key(p),"
 run "MSG spec: origin unchecked" "Claim::Origin(site) => site is None || site == source.granted," "Claim::Origin(site) => true,"
 run "MSG spec: namespace unchecked" "Claim::New(n) => self.namespaces.contains_key(n) && self.namespaces[n] == el," "Claim::New(n) => self.namespaces.contains_key(n),"
+run "MSG id of a pipeline in use" "!self.homes.contains_key(pipeline) && self.makes_ids_in(el, namespace)," "self.makes_ids_in(el, namespace),"
+run "MSG new pipeline in another namespace" "!self.homes.contains_key(pipeline) && self.makes_ids_in(el, namespace)," "!self.homes.contains_key(pipeline),"
+run "MSG object of another owner" "            Claim::Object(owner, namespace) => match owner {
+                Some(owner) => owner.eq(&el)," "            Claim::Object(owner, namespace) => match owner {
+                Some(owner) => true,"
+run "MSG new object in another namespace" "                None => self.makes_ids_in(el, namespace)," "                None => true,"
+run "MSG exact origin not compared" "                Some(own) => origin.eq(own)," "                Some(own) => true,"
+run "MSG exact origin of an opaque document" "                Some(own) => origin.eq(own),
+                None => false," "                Some(own) => origin.eq(own),
+                None => true,"
+run "MSG top-level site not compared" "Claim::TopSite(site) => site.is_none() || same_site(site, &source.top)," "Claim::TopSite(site) => true,"
+run "MSG spec: exact origin unchecked" "Claim::ExactOrigin(origin) => source.origin == Some(origin)," "Claim::ExactOrigin(origin) => true,"
+run "MSG spec: top-level site unchecked" "Claim::TopSite(site) => site is None || site == source.top," "Claim::TopSite(site) => true,"
+run "MSG spec: object of another owner" "            Claim::Object(owner, n) => owner == Some(el)
+" "            Claim::Object(owner, n) => owner is Some
+"
+run "MSG spec: new object in another namespace" "|| (owner is None && self.namespaces.contains_key(n) && self.namespaces[n] == el)," "|| owner is None,"
+run "MSG spec: id of a pipeline in use" "Claim::NewPipeline(p, n) => !self.homes.contains_key(p)
+                && self" "Claim::NewPipeline(p, n) => self"
+run "POST targetOrigin not compared" "    intended.is_none() || same_site(intended, actual)" "    true"
+run "POST any origin refused" "    intended.is_none() || same_site(intended, actual)" "    same_site(intended, actual)"
 run "PORT creating takes over a port" "        if !self.ports.contains_key(&port) {
-            let mut holders" "        if true {
-            let mut holders"
-run "PORT anybody can send a port" "let posted = record.posted || record.holders.contains(&el);" "let posted = true;"
-run "PORT delivered without being sent" "            if posted { holders.insert(el); }" "            holders.insert(el);"
-run "PORT delivery forgotten" "            if posted { holders.insert(el); }" ""
-run "PORT holder not compared" "            Some(record) => record.holders.contains(&el)," "            Some(record) => true,"
-run "PORT anybody may use a port" "        !self.ports.contains_key(&port) || self.holds(el, port)" "        true"
-run "PORT other end not compared" "            Some(peer) => self.holds(el, peer)," "            Some(peer) => true,"
-run "PORT spec: anybody can send a port" "    if !port_held(ports, el, port) { ports } else {
-        ports.insert(port, PortView { posted: true, ..ports[port] })" "    if !ports.contains_key(port) { ports } else {
-        ports.insert(port, PortView { posted: true, ..ports[port] })"
+            let mut users" "        if true {
+            let mut users"
+run "PORT anybody can send a port" "let posted = record.posted || record.users.contains(&el);" "let posted = true;"
+run "PORT earlier holders can send a port" "let posted = record.posted || record.users.contains(&el);" "let posted = record.posted || record.holders.contains(&el);"
+run "PORT delivered without being sent" "            if record.posted {" "            if true {"
+run "PORT delivery forgotten" "            if record.posted {" "            if false {"
+run "PORT sent once, delivered any number of times" "self.ports.insert(port, PortRecord { users, holders, posted: false });
+            } else {" "self.ports.insert(port, PortRecord { users, holders, posted: true });
+            } else {"
+run "PORT stays with the sender" "let mut users = if shared { record.users } else { HashSet::new() };" "let mut users = record.users;"
+run "PORT new holder not recorded" "                let mut holders = record.holders;
+                holders.insert(el);" "                let mut holders = record.holders;"
+run "PORT removal forgotten" "    {
+        self.ports.remove(&port);
+        proof" "    {
+        proof"
+run "PORT user not compared" "            Some(record) => record.users.contains(&el),
+            None => !exists," "            Some(record) => true,
+            None => !exists,"
+run "PORT earlier holders may use a port" "            Some(record) => record.users.contains(&el),
+            None => !exists," "            Some(record) => record.holders.contains(&el),
+            None => !exists,"
+run "PORT without a record may be used" "            Some(record) => record.users.contains(&el),
+            None => !exists," "            Some(record) => record.users.contains(&el),
+            None => true,"
+run "PORT holder not compared" "            Some(record) => record.holders.contains(&el),
+            None => false," "            Some(record) => true,
+            None => false,"
+run "PORT other end not compared" "                Some(record) => record.users.contains(&el),
+                None => false," "                Some(record) => true,
+                None => false,"
+run "PORT anybody may forward" "Some(record) => if record.holders.contains(&el) { PortSender::Forwards }" "Some(record) => if true { PortSender::Forwards }"
+run "PORT sender passes for a forwarder" "if has_peer { return PortSender::Itself; }" ""
+run "PORT spec: anybody can send a port" "    if !port_used(ports, el, port) { ports } else {" "    if !ports.contains_key(port) { ports } else {"
 run "PORT spec: delivered without being sent" "    if !ports.contains_key(port) || !ports[port].posted { ports } else {" "    if !ports.contains_key(port) { ports } else {"
+run "PORT spec: sent once, delivered any number of times" "            holders: ports[port].holders.insert(el),
+            posted: false," "            holders: ports[port].holders.insert(el),
+            posted: true,"
+run "PORT spec: stays with the sender" "users: (if shared { ports[port].users } else { Set::empty() }).insert(el)," "users: ports[port].users.insert(el),"
+run "PORT spec: closing gives the port to nobody and everybody" "        PortStep::Remove(p) => ports.remove(p)," "        PortStep::Remove(p) => if ports.contains_key(p) { ports.insert(p, PortView { posted: true, ..ports[p] }) } else { ports },"
+run "PORT theorem: others make the port again" "        only_created_by(steps, owner, port),
+" ""
 wait
 for i in $(seq $N); do cat $T/$i.out; done | tee $T/all
 echo "$(grep -c ^killed: $T/all) killed, $(grep -c ^SURVIVED: $T/all) survived, $(grep -cE '^(BAD|FAILED|[A-Z]\w*Error)' $T/all) unusable, of $((N-1)) variants"
