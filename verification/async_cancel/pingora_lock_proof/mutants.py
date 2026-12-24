@@ -17,8 +17,9 @@ DONE = "        (status, Ghost(outcome), Tracked(waited), heard)\n"
 SLEEP = "        match timeout_acquire(duration, &core.lock, Tracked(h)) {\n"
 ONLY = sys.argv[2] if len(sys.argv) > 2 else ""
 # What switches a check off, or is believed without proof. Verus accepts all of it, so it is counted:
-# the trusted files may have as much as they have now, the proven files nothing.
-UNCHECKED = r"\bassume\w*\s*\(|\bassume_\w+|\bverus_builtin\b|\bcfg\w*|\badmit\s*\(|\baxiom fn\b|\bexternal\w*|exec_allows_no_decreases|no_verify"
+# the trusted files may have as much as they have now, the proven files nothing. A comment inside could hide such a word, so none may
+# stand right after it, and `/* */` nowhere.
+UNCHECKED = r"\bassume\w*\s*\(|\bassume_\w+|\bverus_builtin\b|\bcfg\w*|\badmit\s*\(|\baxiom fn\b|\bexternal\w*|exec_allows_no_decreases|no_verify|/\*|\b(?:assume\w*|admit|axiom)\s*//"
 TRUSTED = {'outside.rs': 19}
 MUTANTS = [
     ("unchanged", "lock.rs", "", ""),
@@ -93,6 +94,8 @@ MUTANTS = [
      "        (LockStatus::AgeTimeout, Ghost(outcome), Tracked(waited), heard)\n"),
     ("an assumption under another name, and `unlock` adds no permits", "lock.rs", "add_permits(10,", "add_permits(0,",
      ("lock.rs", ADD.replace("(10,", "(0,"), "        proof { verus_builtin::assume_(false); }\n" + ADD.replace("(10,", "(0,"))),
+    ("an assumption with a comment inside, and `unlock` adds no permits", "lock.rs", "add_permits(10,", "add_permits(0,",
+     ("lock.rs", ADD.replace("(10,", "(0,"), "        proof { assume // (\n (false); }\n" + ADD.replace("(10,", "(0,"))),
     ("code outside `verus!` runs when a reader is dropped", "lock.rs", "} // verus!\n",
      "} // verus!\nimpl Drop for ReadLock {\n    fn drop(&mut self) {}\n}\n"),
 ]

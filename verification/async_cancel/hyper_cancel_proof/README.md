@@ -31,6 +31,6 @@ limits
 
 commands
 - `verus --crate-type=lib lib.rs`: 59 verified, 0 errors (Verus 0.2026.12.20)
-- `python3 mutants.py VERUS`: 41 planted bugs, all rejected, about 1 minute. It also refuses new `external`, `assume`, `admit`, `axiom`, switched-off termination checks, `cfg` and code outside `verus!`, which Verus itself accepts or does not see
+- `python3 mutants.py VERUS`: 42 planted bugs, all rejected, about 1 minute. It also refuses new `external`, `assume`, `admit`, `axiom`, switched-off termination checks, `cfg` and code outside `verus!`, which Verus itself accepts or does not see
 - `python3 same_code.py FOLDER_OF_FUTURES_CHANNEL VERUS RUSTC`: the machine code makes the same calls and atomic accesses in the same order
 - `late_answer.rs.txt`: the test that shows the case without a reset

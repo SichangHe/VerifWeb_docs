@@ -17,8 +17,9 @@ WAIT = "            Some(Poll::Pending) | None => {}\n"
 TOP = "        // VERUS: `this.cancel_rx.as_mut()"
 ONLY = sys.argv[2] if len(sys.argv) > 2 else ""
 # What switches a check off, or is believed without proof. Verus accepts all of it, so it is counted:
-# the trusted files may have as much as they have now, the proven files nothing.
-UNCHECKED = r"\bassume\w*\s*\(|\bassume_\w+|\bverus_builtin\b|\bcfg\w*|\badmit\s*\(|\baxiom fn\b|\bexternal\w*|exec_allows_no_decreases|no_verify"
+# the trusted files may have as much as they have now, the proven files nothing. A comment inside could hide such a word, so none may
+# stand right after it, and `/* */` nowhere.
+UNCHECKED = r"\bassume\w*\s*\(|\bassume_\w+|\bverus_builtin\b|\bcfg\w*|\badmit\s*\(|\baxiom fn\b|\bexternal\w*|exec_allows_no_decreases|no_verify|/\*|\b(?:assume\w*|admit|axiom)\s*//"
 TRUSTED = {'outside.rs': 25, 'waker.rs': 8}
 MUTANTS = [
     ("unchanged", "hyper.rs", "", ""),
@@ -111,6 +112,7 @@ MUTANTS = [
     ("code outside `verus!` resets the stream when the upload task is dropped", "hyper.rs", "} // verus!\n",
      "} // verus!\nimpl Drop for PipeMap {\n    fn drop(&mut self) { self.pipe.send_reset(Reason::CANCEL); }\n}\n"),
     ("an assumption under another name", "hyper.rs", TOP, "        proof { verus_builtin::assume_(false); }\n" + TOP),
+    ("an assumption with a comment inside", "hyper.rs", TOP, "        proof { assume/**/(false); }\n" + TOP),
 ]
 
 
