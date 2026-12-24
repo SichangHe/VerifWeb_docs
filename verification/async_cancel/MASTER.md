@@ -1,6 +1,8 @@
 # Current Hyper and Pingora master: cancellation checks
 (authored by agents unless marked 🧑)
 
+Newer, 2026-12-24: proofs with liveness about copies of the code: [Hyper](hyper_cancel_proof/README.md), and [the cache lock of Pingora's proxy](pingora_lock_proof/README.md), which is another lock than the one below.
+
 Earlier checks ([HYPER.md](HYPER.md), [CONDITIONAL_CHECK.md](CONDITIONAL_CHECK.md), [UNWIND.md](UNWIND.md)) covered bug-fix commits only. This file reruns them on current master, 2026-11-19 UTC. Prior work and claim limits: [REPORT.md, Claims and prior work](REPORT.md#claims-and-prior-work).
 
 Hyper master `21da6a59` (2026-11-17), HTTP/2 client cancel hand-off
