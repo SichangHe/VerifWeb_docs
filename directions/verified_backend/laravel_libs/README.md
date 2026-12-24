@@ -8,7 +8,7 @@ Its lock file names 463 libraries, 102 of them used directly. The lists cover th
 - [data.md](data.md): formats, dates, text, ids, collections
 - [net.md](net.md): HTTP, TLS, databases, cloud, telemetry, cryptography
 
-Three agents wrote them from the sources and brief web searches. "Nothing found" is weak evidence. Suspected bugs in them were only read, never run.
+Three agents wrote them from the sources and brief web searches. "Nothing found" is weak evidence. Suspected bugs in them were only read, never run, except those of mysql_async.
 
 A find from this list: two liveness bugs in a connection pool, [mysql_async_pool.md](mysql_async_pool.md), run and reproduced.
 
