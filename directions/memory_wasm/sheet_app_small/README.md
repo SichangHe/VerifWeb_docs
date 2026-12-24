@@ -5,7 +5,7 @@ Follows [sheet_app](../sheet_app/README.md). Dec 23. MB = 10^6 bytes; N rows × 
 
 ## What is here
 - [patches/](patches): engine changes against IronCalc `58279a3b`, applied in order. The sixth adds the [proofs](PROOF.md) and changes no behavior. [app.patch](app.patch): one added line in the UI.
-- `./build.sh OUT [N]` builds into `OUT/app` with the first N patches (`COUNT=1` adds a heap counter, [count.rs](count.rs)).
+- `./build.sh OUT [N]` builds into `OUT/app` with the first N patches (default: all 6 and the [corrected cell store](../equiv_test/new/PROOF_NEW.md)) (`COUNT=1` adds a heap counter, [count.rs](count.rs)).
 - `APP=OUT/app node memory.mjs N REPEATS`; behavior: `APP=OUT/app node replay.mjs check traces` in `../sheet_app`.
 - `difftest/run.sh OUT 0 1000 80` (original against patched engine); then `python3 -I difftest/mutants.py OUT`.
 - Set `CARGO_TARGET_DIR` and `CARGO_HOME` to scratch.
@@ -29,6 +29,7 @@ Chrome headless, shared host; medians of 3 (live bytes: 1 run of the counting bu
 | +3 rows | 190 | 260 | 149 | 105 | 128 |
 | +4 strings | 154 | 224 | 113 | 83 | 99 |
 
+- **With the corrected cell store** ([why](../equiv_test/README.md); built by default since Dec 24): unchanged, 154 after and 224 peak, paste 1.34 s. 3 runs each, alternating with the version before it, no swap. All 10 recorded sessions behave as in the original app.
 - Against B: `anon` after paste −70%, peak −61%, Wasm −76%, live −70%, live peak −76%.
 - N = 10k, after / peak / Wasm / live / live peak: sheet_app 103/112/61/44/54; B 91/99/49/30/40; +1 81/89/39/30/31; +2 66/74/23/15/18; +3 61/70/18/10/13; final 59/67/15/9/12.
 - Before paste all builds are at 43-44 `anon`, 2.1 Wasm. The `.wasm` file grew from 2.770 to 2.784 MB.
