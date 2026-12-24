@@ -1,7 +1,7 @@
 # The constellation's grant records match what happens to pipelines
 (authored by agents)
 
-Code: branch `oak-1proc-iso-grants` of the Servo fork, on top of b83728e43 of `oak-1proc-iso`; not merged.
+Code: merged into branch `oak-1proc-iso` of the Servo fork.
 Sanity script: `sanity_core.sh` here (`GRANT` variants).
 
 ## Question and answer
@@ -42,21 +42,22 @@ Over any sequence of operations, in any order, also refused ones:
 - `lemma_event_loop_reaches_one_partition` (split setting on): these together. Whatever an event loop sends on any of its pipeline channels goes to one partition, or to an opaque one of that very scope. Assumes nothing about the grants
 - the code of each operation does exactly what its specification says, and returns exactly the grants that the specification calls issued, including whether they are for private browsing
 
-### What others cannot change (module `others`, branch `oak-1proc-iso-steps`)
+### What others cannot change (module `others`)
 A modest result: over any sequence of events by others, within the model below. B is one partition (private browsing, top-level site, site), "others" are all the rest
 - `theorem_others_change_nothing`: between two events of B, whatever others do, in any number of events, leaves B's documents, event loops, grants at the threads and stored entries as they were
 - `theorem_b_gets_the_same_answers`: so a request of B gets the same answer after them as before
-- `theorem_others_cannot_make_b_refuse`: an operation of B that the ledger would do before is still done after, with the same grants. Others cannot use up the ids that B's script makes; that the ids made by the constellation are new is assumed
+- `theorem_others_cannot_make_b_refuse`: an operation of B that the ledger would do before is still done after, with the same grants. A new document is covered only if its event loop is already one of B's. Others cannot use up the ids that B's script makes; that the ids made by the constellation are new is assumed
     - exception: if B's frame is inside a page that is not B's, closing that page makes a new document of the frame opaque
 - the rules for grants, network and storage in it are those that Servo runs. `lemma_witness` shows that the conditions can be met: a page of B writes, loads a cross-site iframe by script, the iframe asks for B's entry and is refused, and B reads what it wrote
 
 Limits, needed to read these theorems right
 - only with the split setting on. It is off by default
-- it counts as an event of B, about which nothing is said, WHOEVER CAUSES IT, if a document of B is opened, navigated or closed. So a page of A that opens B with a URL of its choice, or navigates or closes it, is not covered. The web allows this; it is what a malicious site would use
+- it counts as an event of B, about which nothing is said, WHOEVER CAUSES IT, if a document of B is opened, navigated or closed, an event loop of B is stopped, a grant of B is delivered, or a channel of B is closed. So a page of A that opens B with a URL of its choice, or navigates or closes it, is not covered. The web allows this; it is what a malicious site would use
     - this is looser than the code, where a script can close only its own document, its frames and what is in them, and its own tab, or replace documents by navigation and history
 - everything that the event loops of B cause is an event of B
 - service workers are first-party: a frame of B's site inside a page of A can register B's service worker, or use one that exists, and act through it on B's first-party partition. Registering counts as an event of B; using one is not in the model
 - copying session storage to a popup is left out. The code copies that of all sites in the tab, so a popup that A opens can write entries of an iframe of B
+- the user or the embedder clearing or setting stored data is not in the model. Scripts cannot send those messages
 - messages between documents are left out: postMessage, ports, broadcasts, `storage` events
 - an opaque partition cannot be B. So, read in the other direction, nothing is said about what sandboxed documents are protected from
 - stored data is modelled as one table by partition; time, sizes and counts are not in it. Channels cannot be forged
