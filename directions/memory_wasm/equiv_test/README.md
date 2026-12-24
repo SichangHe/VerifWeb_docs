@@ -4,7 +4,9 @@
 Dec 24. Module: `sheet_data` of the spreadsheet engine IronCalc (commit 58279a3b), which stores all cells. Others wrote it, without a proof tool in mind.
 
 ## Result
-**Mostly yes.** The original and our memory-saving version are both proven with Verus against one [statement](STATEMENT.md), fixed before the proofs began. For the functions proven in both, the same calls give the same answers, as far as the statement sees.
+**Passed, but not by its own rule.** The test asked for an unchanged original. Verus did not accept it unchanged, and some of our edits go beyond the list fixed in advance. So what is proven is an edited copy, linked to the real original only by tests. That is a milder form of the gap we criticize in [Agentic Verified Optimization](https://arxiv.org/abs/2610.30188), which proves a translated copy.
+
+Within that limit: the edited original and our memory-saving version are both proven with Verus against one [statement](STATEMENT.md), fixed before the proofs began. For the functions proven in both, the same calls give the same answers, as far as the statement sees.
 
 | | original ([report](old/PROOF_OLD.md)) | smaller version ([report](new/PROOF_NEW.md)) |
 |---|---|---|
@@ -21,6 +23,14 @@ Writing the statement and comparing showed 5 differences between the original an
 - `cells` and `cells_in_row_between` (they return iterators), the code that saves and loads a sheet, and thin wrappers around `set_row`, `clone` and `eq` in the smaller version.
 - Speed, memory, clean-up order, debug text.
 - That a sheet read from a file is well formed. The proofs start from an empty sheet.
+
+## Edits to the original beyond the list
+- **No effect on what runs** (by reading): fields made public, constants wrapped for Verus, comparisons written differently, `+` and `-` moved into small functions that do only that.
+- **Real rewrites of logic, covered only by tests:**
+  - `displace_cells`: two filters and a loop became one pass
+  - `permute_rows` and `columns_in_row` call other functions of the module than before
+  - on a row left unsorted by an excluded column shift, the edited copy can answer differently from upstream
+- To close the gap: prove each rewritten function equal to its old text, or have Verus support the original code (iterator chains, sorting). Not tried.
 
 ## Exceptions a person must accept
 - Column shifts that leave the 32-bit range: excluded by the statement.
