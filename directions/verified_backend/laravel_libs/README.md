@@ -10,7 +10,7 @@ Its lock file names 463 libraries, 102 of them used directly. The lists cover th
 
 Three agents wrote them from the sources and brief web searches. "Nothing found" is weak evidence. Suspected bugs in them were only read, never run, except those of mysql_async.
 
-A find from this list: two liveness bugs in a connection pool, [mysql_async_pool.md](mysql_async_pool.md), run and reproduced. A find on the way to the fourth proof: two in a queue of timers, [delay_queue.md](delay_queue.md), reproduced too.
+A find from this list: two liveness bugs in a connection pool, [mysql_async_pool.md](mysql_async_pool.md), run and reproduced. On the way to the fourth proof: a fault in a queue of timers (reproduced; fixed by its authors, not released yet) and a trap in using it, [delay_queue.md](delay_queue.md).
 
 ## First choice: `want` with `try-lock`
 Question to 3 agents judging separately ([panel.md](panel.md) is what they got): which library first? All three chose `want`, the signal in Hyper's HTTP client between "I have a request" and "I am ready for one".
