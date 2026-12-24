@@ -9,7 +9,7 @@ The app is built from the same files Verus checks; `verus!` erases specification
 - `numbers_in_row_between` can return numbers where the original returns `None`; by reading, its one caller computes the same result either way
 - cells come back as copies instead of references, and debug text differs
 
-The random tests missed all of these. Details, and what must be proven instead: [equiv_test/STATEMENT.md](../equiv_test/STATEMENT.md).
+The random tests missed all of these. Details: [equiv_test/STATEMENT.md](../equiv_test/STATEMENT.md). A corrected version, proven against the same statement as the original, is in [equiv_test/new](../equiv_test/README.md); the app and the numbers here still use the version before that correction.
 
 ## Run it
 - `./build.sh OUT`, then in `OUT/ic`: `cargo verus verify -p ironcalc_base` (use the `cargo-verus` beside `verus`).

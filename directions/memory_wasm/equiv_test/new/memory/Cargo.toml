@@ -1,0 +1,12 @@
+[package]
+name = "sheetmem"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+ironcalc_base = { path = "../new/base" }
+
+[profile.release]
+debug = false

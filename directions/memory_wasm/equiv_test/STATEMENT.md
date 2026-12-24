@@ -2,7 +2,8 @@
 
 - OLD = upstream. NEW = after patches 1-6. The formal version is `statement.rs`; run `./verify.sh`.
 - Claim to prove: from states reached by the same calls, each call ends in the same state and returns the same value, as `ok` says.
-- **NEW does not meet it today** (differences 1-3). The statement follows OLD; NEW must change, or a person must weaken it.
+- When this was written, NEW did not meet it (differences 1-3). Both versions have since been proven against it, with limits: [README.md](README.md).
+- **Known error:** `permute_rows` with more than 2^32 entries in `order` is described wrongly. Kept as frozen; the corrected step is `statement_fix.rs` in `old/old.patch`.
 
 ## Boundary: the public functions of `SheetData`
 - `sheet_data` and `Worksheet::sheet_data` are public, so outside crates can call all of these. `Row` and `RowIter` are private.
