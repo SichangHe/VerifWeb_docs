@@ -30,6 +30,11 @@ whole group, and cap profile, temporary and log space. Ensure interruption
 also stops Chrome and the server. Check any external build or parallel
 launcher separately.
 
+directions/memory_wasm/rewrite_try (checked 2026-12-24 at c347a4a): start
+every browser run through its one.sh, which allows one Chrome at a time
+with 3 GB, 3 cores and a time limit. Its README lists what each script
+uses. Recordings stay in its git-ignored data folder.
+
 ## Storage proofs
 
 directions/servo_1proc_iso/sanity_storage_exec.sh repeatedly overwrites

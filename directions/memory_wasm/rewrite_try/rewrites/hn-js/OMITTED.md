@@ -9,7 +9,7 @@ Left out
 
 Different
 - The answer cache keeps the last 30 searches; the original keeps all.
-- The text of /about, /api, /cool_apps and /help is in `pages.json`, captured from the original's rendered page, loaded on first visit.
+- The text of /about, /api, /cool_apps and /help is in `pages.json`, captured from the original's rendered page, loaded on first visit. That file holds the site's text, so it is no longer in this repository; those 4 pages stay empty without it.
 - The original's scroll position on first visit of a text page depends on a race in its lazy loading. Here it goes to the top only when coming from another text page.
 - The date picker is a reimplementation of react-day-picker: same markup, clicks and hover; its keyboard navigation and focus order are approximated.
 - Dropdown ids differ (downshift-N counts differently).

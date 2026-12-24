@@ -1,8 +1,8 @@
 #!/bin/sh
 # ./heldout.sh SITE FROM VERSION...: records 10 plain and 10 exploring unseen seeds on the original (once), then checks them on each VERSION (STRICT).
-# All seeds share one turn in the queue of one.sh (at most 40 minutes); seeds that already have a result are skipped, so it can be stopped and started again.
+# All seeds share one turn in the queue of one.sh (at most 80 minutes); seeds that already have a result are skipped, so it can be stopped and started again.
 if [ -z "$TURN" ]; then
-  TURN=1 LIMIT_S=2400 ./one.sh "$0" "$@"; site=$1; shift 2
+  TURN=1 LIMIT_S=4800 ./one.sh "$0" "$@"; site=$1; shift 2
   for v in "$@"; do echo "$v: $(cat "data/$site/heldout/$v"-*.txt | grep -c 'same: 1/1') of $(ls "data/$site/heldout/$v"-*.txt | wc -l) runs the same"; done; exit
 fi
 site=$1 a=$2; shift 2; out=data/$site/heldout; mkdir -p "$out"

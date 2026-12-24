@@ -7,7 +7,7 @@ Labels: fact = stated by a cited source or measured by us; inference / opinion =
 Tags: [V] = abstract read at the original page; [S] = seen only in a search snippet, re-check before citing.
 Sources retrieved 2026-12-10 by a subagent (web search, arXiv, author PDFs).
 
-First try on 2 real sites (Dec 23): [rewrite_try/README.md](rewrite_try/README.md).
+First try on 5 real sites (Dec 23 and 24): [rewrite_try/README.md](rewrite_try/README.md).
 
 ## Takeaways
 

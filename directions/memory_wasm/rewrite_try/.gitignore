@@ -10,6 +10,7 @@ rewrites/icons-rust-small/pkg/
 rewrites/icons-rust-small/assets/
 rewrites/icons-rust-small/catalog.json
 rewrites/icons-rust-small/index.html
+rewrites/hn-js/pages.json
 rewrites/guardian-js/index.html
 rewrites/guardian-js/style.css
 rewrites/github-js/index.html
