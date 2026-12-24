@@ -19,7 +19,8 @@ ONLY = sys.argv[2] if len(sys.argv) > 2 else ""
 # What switches a check off, or is believed without proof. Verus accepts all of it, so it is counted:
 # the trusted files may have as much as they have now, the proven files nothing. A comment inside could hide such a word, so none may
 # stand right after it, and `/* */` nowhere.
-UNCHECKED = r"\bassume\w*\s*\(|\bassume_\w+|\bverus_builtin\b|\bcfg\w*|\badmit\s*\(|\baxiom fn\b|\bexternal\w*|exec_allows_no_decreases|no_verify|/\*|\b(?:assume\w*|admit|axiom)\s*//"
+# A release build leaves `debug_assert!` out, and `macro_rules!` and `include!` bring code that is not read here.
+UNCHECKED = r"\bassume\w*\s*\(|\bassume_\w+|\bverus_builtin\b|\bcfg\w*|\badmit\s*\(|\baxiom fn\b|\bexternal\w*|exec_allows_no_decreases|no_verify|/\*|\b(?:assume\w*|admit|axiom)\s*//|\bdebug_assert\w*|\bmacro_rules\b|\binclude\w*\s*!"
 TRUSTED = {'outside.rs': 26, 'waker.rs': 9}
 MUTANTS = [
     ("unchanged", "hyper.rs", "", ""),
@@ -113,6 +114,8 @@ MUTANTS = [
      "} // verus!\nimpl Drop for PipeMap {\n    fn drop(&mut self) { self.pipe.send_reset(Reason::CANCEL); }\n}\n"),
     ("an assumption under another name", "hyper.rs", TOP, "        proof { verus_builtin::assume_(false); }\n" + TOP),
     ("makes the proof of an answer `Copy`", "hyper.rs", "} // verus!\n", "impl Clone for crate::outside::Delivered {\n    fn clone(&self) -> Self { *self }\n}\nimpl Copy for crate::outside::Delivered {}\n} // verus!\n"),
+    ("the upload task resets only in a debug build", "hyper.rs", "self.pipe.send_reset(Reason::CANCEL);",
+     "debug_assert!({ self.pipe.send_reset(Reason::CANCEL); true });"),
     ("an assumption with a comment inside", "hyper.rs", TOP, "        proof { assume/**/(false); }\n" + TOP),
 ]
 

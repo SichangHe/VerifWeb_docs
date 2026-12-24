@@ -256,7 +256,7 @@ impl WritePermit {
             r.1@.value() == if self.finished { self.stored@->0.value() } else { LockStatus::Dangling },
     {
         if !self.finished {
-            // VERUS: `debug_assert!(false, ..)`, which release builds leave out
+            // VERUS: an assertion that always fails, which release builds leave out
             self.unlock(LockStatus::Dangling);
         }
         (Tracked(self.added.get().tracked_unwrap()), Tracked(self.stored.get().tracked_unwrap()))

@@ -47,5 +47,5 @@ limits
 
 commands
 - `verus --crate-type=lib lib.rs` : 59 verified, 0 errors (Verus 0.2026.12.20)
-- `python3 mutants.py VERUS`: 34 planted bugs, all rejected, about 1 minute. It also refuses new `external`, `assume`, `admit`, `axiom`, switched-off termination checks, `cfg` and code outside `verus!`, which Verus itself accepts or does not see
+- `python3 mutants.py VERUS`: 35 planted bugs, all rejected, about 1 minute. It also refuses new `external`, `assume`, `admit`, `axiom`, switched-off termination checks, `cfg`, `debug_assert`, `macro_rules`, `include!` and code outside `verus!`, which Verus itself accepts or does not see
 - `tests.rs.txt`: the tests on the real code. 300 rounds with 500 readers each, 28,908 cancelled while waiting: nobody stuck, all 10 permits back

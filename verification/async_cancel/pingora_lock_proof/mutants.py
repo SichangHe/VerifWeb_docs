@@ -19,7 +19,8 @@ ONLY = sys.argv[2] if len(sys.argv) > 2 else ""
 # What switches a check off, or is believed without proof. Verus accepts all of it, so it is counted:
 # the trusted files may have as much as they have now, the proven files nothing. A comment inside could hide such a word, so none may
 # stand right after it, and `/* */` nowhere.
-UNCHECKED = r"\bassume\w*\s*\(|\bassume_\w+|\bverus_builtin\b|\bcfg\w*|\badmit\s*\(|\baxiom fn\b|\bexternal\w*|exec_allows_no_decreases|no_verify|/\*|\b(?:assume\w*|admit|axiom)\s*//"
+# A release build leaves `debug_assert!` out, and `macro_rules!` and `include!` bring code that is not read here.
+UNCHECKED = r"\bassume\w*\s*\(|\bassume_\w+|\bverus_builtin\b|\bcfg\w*|\badmit\s*\(|\baxiom fn\b|\bexternal\w*|exec_allows_no_decreases|no_verify|/\*|\b(?:assume\w*|admit|axiom)\s*//|\bdebug_assert\w*|\bmacro_rules\b|\binclude\w*\s*!"
 TRUSTED = {'outside.rs': 20}
 MUTANTS = [
     ("unchanged", "lock.rs", "", ""),
@@ -97,6 +98,8 @@ MUTANTS = [
     ("makes the proof of held permits `Copy`", "lock.rs", "} // verus!\n", "impl Clone for crate::outside::Holding {\n    fn clone(&self) -> Self { *self }\n}\nimpl Copy for crate::outside::Holding {}\n} // verus!\n"),
     ("an assumption with a comment inside, and `unlock` adds no permits", "lock.rs", "add_permits(10,", "add_permits(0,",
      ("lock.rs", ADD.replace("(10,", "(0,"), "        proof { assume // (\n (false); }\n" + ADD.replace("(10,", "(0,"))),
+    ("the writer opens the gate only in a debug build", "lock.rs", "            self.unlock(LockStatus::Dangling);\n",
+     "            debug_assert!({ self.unlock(LockStatus::Dangling); true });\n"),
     ("code outside `verus!` runs when a reader is dropped", "lock.rs", "} // verus!\n",
      "} // verus!\nimpl Drop for ReadLock {\n    fn drop(&mut self) {}\n}\n"),
 ]
