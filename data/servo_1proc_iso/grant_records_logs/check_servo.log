@@ -1,0 +1,32 @@
+      1     Finished `dev` profile [unoptimized] target(s) in 1m 29s
+      1     Finished `test` profile [unoptimized] target(s) in 3m 58s
+      1 pages: 58 ok, 0 failed
+      1 warning: associated function `handle_tick_all_animations_for_testing` is never used
+      2 warning: fields `stack_ptrs` and `count` are never read
+      1 warning: method `advance_animation_clock` is never used
+      1 warning: method `advance_animation_timeline_for_testing` is never used
+      2 warning: method `advance_specific` is never used
+      1 warning: method `context_id` is never used
+      2 warning: method `gamepad_task_source` is never used
+      1 warning: method `gc` is never used
+      2 warning: method `get_snapshot` is never used
+      2 warning: method `is_valid` is never used
+      1 warning: method `perform_a_worklet_task` is never used
+      2 warning: method `process_register` is never used
+      1 warning: method `set` is never used
+      2 warning: `servo-background-hang-monitor` (lib) generated 2 warnings
+      1 warning: `servo-paint` (lib) generated 1 warning (run `cargo fix --lib -p servo-paint` to apply 1 suggestion)
+      1 warning: `servo-script-bindings` (lib) generated 2 warnings (run `cargo fix --lib -p servo-script-bindings` to apply 1 suggestion)
+      1 warning: `servo-script` (lib) generated 11 warnings (run `cargo fix --lib -p servo-script` to apply 6 suggestions)
+      1 warning: `servo-script` (lib) generated 21 warnings (run `cargo fix --lib -p servo-script` to apply 6 suggestions)
+      3 warning: this lint expectation is unfulfilled
+      2 warning: unreachable pattern
+      1 warning: unused import: `CustomTrace`
+      2 warning: unused import: `GlobalScope`
+      1 warning: unused import: `js::typedarray`
+      2 warning: unused import: `net_traits::fetch::fetch_controller::FetchController`
+      2 warning: unused import: `ProcessingMode`
+      2 warning: unused import: `script_bindings::error::Fallible`
+      2 warning: unused import: `servo_url::ImmutableOrigin`
+      1 warning: unused import: `WebRenderImageHandlerType`
+      2 warning: unused variable: `cx`
