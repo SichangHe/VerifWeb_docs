@@ -30,7 +30,7 @@ lines, failing = text.split('\n'), []
 for line in map(int, re.findall(r'^error: (?!aborting).*\n\s*--> \S+?:(\d+)', out, re.M)):
     while line and not (found := re.search(r'\bfn (\w+)', lines[line - 1])): line -= 1
     if line and found[1] not in failing: failing.append(found[1])
-if 'spec:' in name and not any(f.startswith('lemma_') for f in failing): end('BAD VARIANT', 'no theorem fails')
+if 'spec:' in name and not any(f.startswith(('lemma_', 'theorem_')) for f in failing): end('BAD VARIANT', 'no theorem fails')
 end('killed', f"{result[2]} errors: {', '.join(failing)}")
 P
 run() { # name, text in the core, weaker text
@@ -490,6 +490,40 @@ run "GRANT spec: closed pipeline opens again" "        !self.pipelines.contains_
 run "GRANT theorem: closed pipeline whose event loop closes, too" "        forall|i: int| 0 <= i < after.len() ==>
             #[trigger] after[i] != (LedgerStep::CloseSender { sender: ledger_run(split, before).pipelines[p].event_loop }),
 " ""
+# what others cannot change for one partition (grant_records.md)
+run "OTHERS spec: events of B in between" "0 <= i < r.events.len(), !is_bs(r, i, b),
+        ensures same_for_b(r, b, r.states[i], r.states[i + 1]),
+    {
+        let (x, y, e) = (r.states[i], r.states[i + 1], r.events[i]);
+        assert(next(x, e, y) && actor_ok(x, e, ns));
+        let (old" "0 <= i < r.events.len(),
+        ensures same_for_b(r, b, r.states[i], r.states[i + 1]),
+    {
+        let (x, y, e) = (r.states[i], r.states[i + 1], r.events[i]);
+        assert(next(x, e, y) && actor_ok(x, e, ns));
+        let (old"
+run "OTHERS spec: the constellation takes ids of scripts" "LedgerStep::OpenChild { .. } => false," "LedgerStep::OpenChild { .. } => true,"
+run "OTHERS spec: a script takes ids of another" "&&& w.ledger.senders.namespaces[ns(pipeline)] == el && !w" "&&& !w"
+run "OTHERS spec: requests on channels of others" "(Actor::Script(el), Act::Ask { stamp, .. }) => w.issued.contains(stamp)
+                && (stamp" "(Actor::Script(el), Act::Ask { stamp, .. }) => w.issued.contains(stamp) || (stamp"
+run "OTHERS spec: requests on channels that nobody made" "(Actor::Worker(scope), Act::Ask { stamp, .. }) => w.issued.contains(stamp) && stamp" "(Actor::Worker(scope), Act::Ask { stamp, .. }) => stamp"
+run "OTHERS spec: grants that were not issued" "message is Grant ==> w.issued.contains(message->issued)" "true"
+run "OTHERS spec: iframes in documents of others" "&&& w.ledger.senders.source_ok(el, parent, MessageClass::Documents)
+" "&&& true
+"
+run "OTHERS spec: new documents of B by others" "LedgerStep::Open { plan, .. } => s.place(plan) == b," "LedgerStep::Open { plan, .. } => false,"
+run "OTHERS spec: closed documents of B" "LedgerStep::ClosePipeline { pipeline } => in_b(s, pipeline, b)," "LedgerStep::ClosePipeline { pipeline } => false,"
+run "OTHERS spec: closed event loops of B" "LedgerStep::CloseSender { sender } => hosts_b(r, sender, b)," "LedgerStep::CloseSender { sender } => false,"
+run "OTHERS spec: closed channels of B" "&& (#[trigger] r.states[i].issued[k]).scope == scope && r.states[i].issued[k].partition == b," "&& (#[trigger] r.states[i].issued[k]).scope == scope && false,"
+run "OTHERS spec: requests of B by others" "Act::Ask { stamp, .. } => stamp.partition == b," "Act::Ask { stamp, .. } => false,"
+run "OTHERS spec: split setting off" "empty_ledger::<L, P, N, W, B, S>(true), issued" "empty_ledger::<L, P, N, W, B, S>(false), issued"
+run "OTHERS spec: opaque partitions" "{ b.1 is Some && b.2 is Some }" "{ true }"
+run "OTHERS spec: page around a new document of B closes" "            (step is Open ==> r.states[j].ledger.place(step->Open_plan) == b) ==> {" "            true ==> {"
+run "OTHERS spec: ids of the constellation used again" "            made_ids_are_new(r.states[i].ledger, r.states[j].ledger, step, ns),
+" ""
+run "OTHERS spec: ids of B's script may be of others" "            && (s.senders.namespaces.contains_key(ns(pipeline)) ==> hosts_b(r, s.senders.namespaces[ns(pipeline)], b))," "            ,"
+run "OTHERS spec: witness: only the constellation makes ids for iframes" "LedgerStep::Open { pipeline, plan, .. } => w.ledger.senders.namespaces.contains_key(ns(pipeline)) ==> {" "LedgerStep::Open { pipeline, plan, .. } => !w.ledger.senders.namespaces.contains_key(ns(pipeline)) && {"
+run "OTHERS spec: witness: B reads the entry of A" "Out::<int, int, u8, int>::Value(Some(9))" "Out::<int, int, u8, int>::Value(Some(1))"
 wait
 for i in $(seq $N); do cat $T/$i.out; done | tee $T/all
 echo "$(grep -c ^killed: $T/all) killed, $(grep -c ^SURVIVED: $T/all) survived, $(grep -cE '^(BAD|FAILED|[A-Z]\w*Error)' $T/all) unusable, of $((N-1)) variants"

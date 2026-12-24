@@ -25,7 +25,7 @@ Sanity script: `sanity_core.sh` here (`GRANT` variants).
 - `AuthorSite`: the site of the document that wrote another one. Only `GrantLedger::author` makes one with a site
 - messages from script are compared with the sites in the ledger; what the constellation passes for them is ignored (`GrantLedger::admits`)
 
-## Proved (164 verified, 0 errors; 100 before, same `lib.rs` built by cargo; no `assume`, `admit` or `external_body`)
+## Proved (184 verified, 0 errors; 100 before, same `lib.rs` built by cargo; no `assume`, `admit` or `external_body`)
 Over any sequence of operations, in any order, also refused ones:
 - `lemma_scope_keeps_its_partition`: one scope is only ever given one (private browsing, top-level site, site), also event loops' own channels and workers, and also after closing
 - `lemma_grant_is_for_the_document`: what is issued for a pipeline is for the site of the document that it is opened for; its top-level site is that of the document around it, or opaque if that is closed already, or its own if it is a top-level one; a popup gets the site of its opener
@@ -42,9 +42,31 @@ Over any sequence of operations, in any order, also refused ones:
 - `lemma_event_loop_reaches_one_partition` (split setting on): these together. Whatever an event loop sends on any of its pipeline channels goes to one partition, or to an opaque one of that very scope. Assumes nothing about the grants
 - the code of each operation does exactly what its specification says, and returns exactly the grants that the specification calls issued, including whether they are for private browsing
 
+### What others cannot change (module `others`, branch `oak-1proc-iso-steps`)
+A modest result: over any sequence of events by others, within the model below. B is one partition (private browsing, top-level site, site), "others" are all the rest
+- `theorem_others_change_nothing`: between two events of B, whatever others do, in any number of events, leaves B's documents, event loops, grants at the threads and stored entries as they were
+- `theorem_b_gets_the_same_answers`: so a request of B gets the same answer after them as before
+- `theorem_others_cannot_make_b_refuse`: an operation of B that the ledger would do before is still done after, with the same grants. Others cannot use up the ids that B's script makes; that the ids made by the constellation are new is assumed
+    - exception: if B's frame is inside a page that is not B's, closing that page makes a new document of the frame opaque
+- the rules for grants, network and storage in it are those that Servo runs. `lemma_witness` shows that the conditions can be met: a page of B writes, loads a cross-site iframe by script, the iframe asks for B's entry and is refused, and B reads what it wrote
+
+Limits, needed to read these theorems right
+- only with the split setting on. It is off by default
+- it counts as an event of B, about which nothing is said, WHOEVER CAUSES IT, if a document of B is opened, navigated or closed. So a page of A that opens B with a URL of its choice, or navigates or closes it, is not covered. The web allows this; it is what a malicious site would use
+    - this is looser than the code, where a script can close only its own document, its frames and what is in them, and its own tab, or replace documents by navigation and history
+- everything that the event loops of B cause is an event of B
+- service workers are first-party: a frame of B's site inside a page of A can register B's service worker, or use one that exists, and act through it on B's first-party partition. Registering counts as an event of B; using one is not in the model
+- copying session storage to a popup is left out. The code copies that of all sites in the tab, so a popup that A opens can write entries of an iframe of B
+- messages between documents are left out: postMessage, ports, broadcasts, `storage` events
+- an opaque partition cannot be B. So, read in the other direction, nothing is said about what sandboxed documents are protected from
+- stored data is modelled as one table by partition; time, sizes and counts are not in it. Channels cannot be forged
+- which messages cause which operation, with which checks of the sender, is written down in `actor_ok` by reading the constellation
+
+Not proved: a theorem about two runs that differ only in what A does, and give B the same results. It was written down and dropped: the same ways of A to influence B have to be excluded, and beyond the three theorems it adds mostly the renaming of ids
+
 With the split setting off (the default), one event loop can still hold several partitions of its site. The other theorems hold then, too.
 
-Weakened variants: all 224 fail as they must (159 older ones, 65 `GRANT` ones), each by a changed line of verified code or, for `spec:` and `theorem:`, by a theorem that no longer holds
+Weakened variants: all 243 fail as they must (159 older ones, 65 `GRANT` ones, 19 `OTHERS` ones), each by a changed line of verified code or, for `spec:` and `theorem:`, by a theorem that no longer holds
 
 ## Still assumed
 About the inputs of the ledger
@@ -76,7 +98,12 @@ As before
 - cost: one id of 4 bytes, in a hash set, is kept for every event loop, manager of workers, and scope ever made: one per pipeline with its own channels, and one per `new SharedWorker()`, also if that worker runs already
 
 ## Tests
-All on commit bd54bbb44, after the fixes from an independent review of fe0ff10cc
+Module `others`, commit c5d60b5c2 on top of baa1874ee
+- Verus: 184 verified, 0 errors. Weakened variants: 243 of 243 fail. `servo-isolation-core`: 20 unit tests, 3 doc tests pass, built alone from the same file
+- it changes nothing that Servo runs: `lib.rs` before and after, with all macros expanded and comments removed, is the same code. So the other tests were not run again
+- the proof of `lemma_port_held_only_by_delivery` failed when the module was added, without a change to it. It has a helper lemma now
+
+Before that, all on commit bd54bbb44, after the fixes from an independent review of fe0ff10cc
 - Verus: 164 verified, 0 errors. Weakened variants: 224 of 224 fail
 - `servo-isolation-core`: 20 unit tests, 3 doc tests (grants cannot be made or changed outside) pass
 - `servo-storage`: 15 + 26 pass. `servo-net`: 410 pass, 1 fails: `filemanager_thread::test_filemanager`, known to fail in full runs
