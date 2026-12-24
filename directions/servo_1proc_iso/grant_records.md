@@ -19,7 +19,7 @@ Sanity script: `sanity_core.sh` here (`GRANT` variants).
     - messages to the network and storage threads carry these values, so code outside `isolation_core` cannot write one down itself; a doc test checks that it does not compile. It can still get one from a second ledger or by deserializing, see "Still assumed"
     - `ResourceThreads::granted` and `StorageThreads::granted` send the grant and return the channel of that scope. The functions that took any site are gone
     - one function, `threads_for_grant`, chooses the public or private threads for every grant, from the grant itself
-    - `PipelineGrant::scope_for(event loop)` is the only way to the scope of a pipeline's grant, and gives nothing for another event loop
+    - `PipelineGrant::scope_for(event loop)` gives the scope of a pipeline's grant, and nothing for another event loop. The constellation always goes through it first. `webview_grants()` also exposes the scope, without that check
     - event loops' own channels are granted no partition and no webview: nothing uses them for storage. Session storage is cloned for a popup on the channels of the popup's document
 - `DocumentPlan`: the site of a document, worked out before its event loop is chosen. For a redirect the constellation takes it from the pipeline that the navigation was in (`plan_move`), with the same parent. That it does not call `DocumentPlan::load` there instead is by reading
 - `AuthorSite`: the site of the document that wrote another one. Only `GrantLedger::author` makes one with a site
@@ -30,7 +30,7 @@ Over any sequence of operations, in any order, also refused ones:
 - `lemma_scope_keeps_its_partition`: one scope is only ever given one (private browsing, top-level site, site), also event loops' own channels and workers, and also after closing
 - `lemma_grant_is_for_the_document`: what is issued for a pipeline is for the site of the document that it is opened for; its top-level site is that of the document around it, or opaque if that is closed already, or its own if it is a top-level one; a popup gets the site of its opener
 - `lemma_pipeline_record_matches_document`: for every open pipeline
-    - its scope and partition were issued, to its event loop, for this document or for the one whose channels it shares, and nothing else was ever issued for that scope
+    - its scope and partition were issued to its event loop, and no other partition was ever issued for that scope. The theorem does not say for which document the grant was issued
     - any URL that its event loop may claim, after any redirects, is of the granted site, or the grant is opaque, or the URL has no site
     - only its event loop can send messages as this document
 - `lemma_closing_closes_scope`, `lemma_closed_scope_gets_nothing`: after the last document of a scope is closed, nothing is ever issued for that scope again. The scope of an event loop's own channels is granted once, when it is made
@@ -72,7 +72,7 @@ As before
     - only once all copies of its sender are gone. Its dedicated workers hold copies, so until they end it can still be chosen, as before
 - the initial document of an iframe keeps the partition it was given, instead of looking it up through its parents each time
 - a pipeline that could not be started no longer leaves a record behind
-- if the sender of a new shared worker manager cannot be made, nothing is recorded
+- if the sender of a new shared worker manager cannot be made, no worker manager is recorded; one scope id is used up
 - cost: one id of 4 bytes, in a hash set, is kept for every event loop, manager of workers, and scope ever made: one per pipeline with its own channels, and one per `new SharedWorker()`, also if that worker runs already
 
 ## Tests
