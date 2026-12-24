@@ -1,0 +1,13 @@
+[package]
+name = "proven_containers"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+vstd = { version = "=0.0.0-2026-12-06-0432", default-features = false, features = ["alloc", "std"] }
+
+[package.metadata.verus]
+verify = true
+
+[workspace]
