@@ -1,0 +1,18 @@
+[package]
+name = "compare"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# run.sh puts the two parsers there: `orig` from crates.io, `small` patched and renamed.
+[dependencies]
+orig = { package = "ftr_parser", path = "../parsers/orig" }
+small = { package = "ftr_parser_small", path = "../parsers/small" }
+lz4_flex = "0.11"
+num-bigint = "0.4"
+serde_json = "1"
+
+[profile.release]
+debug-assertions = false
+
+[workspace]

@@ -1,0 +1,1044 @@
+diff --git a/ftr_parser/Cargo.toml b/ftr_parser/Cargo.toml
+index 69b4fa8..ee71de7 100644
+--- a/ftr_parser/Cargo.toml
++++ b/ftr_parser/Cargo.toml
+@@ -51,6 +51,9 @@ version = "0.11.5"
+ version = "0.4.6"
+ features = ["serde"]
+ 
++[dependencies.proven_containers]
++path = "../proven_containers"
++
+ [dependencies.serde]
+ version = "1.0.197"
+ features = ["derive"]
+diff --git a/ftr_parser/src/lib.rs b/ftr_parser/src/lib.rs
+index e45e301..dd49322 100644
+--- a/ftr_parser/src/lib.rs
++++ b/ftr_parser/src/lib.rs
+@@ -1,4 +1,5 @@
+ mod cbor_decoder;
+ mod ftr_parser;
+ pub mod parse;
++mod store;
+ pub mod types;
+diff --git a/ftr_parser/src/types.rs b/ftr_parser/src/types.rs
+index 850ed60..e472d8c 100644
+--- a/ftr_parser/src/types.rs
++++ b/ftr_parser/src/types.rs
+@@ -1,4 +1,6 @@
+ use crate::ftr_parser::FtrParser;
++use crate::store::Store;
++pub use crate::store::{AttrRef, TxRef};
+ use crate::types::DataType::Error;
+ use crate::types::Timescale::{Fs, Ms, Ns, Ps, Us, S};
+ use core::fmt;
+@@ -65,12 +67,92 @@ impl PartialEq<Self> for TxStream {
+     }
+ }
+ 
+-#[derive(Clone, Debug, Serialize, Deserialize)]
++#[derive(Clone)]
+ pub struct TxGenerator {
+     pub id: GeneratorId,
+     pub stream_id: StreamId,
+     pub name: String,
+-    pub transactions: Vec<Transaction>,
++    pub(crate) store: Store,
++}
++
++impl TxGenerator {
++    pub fn transaction_count(&self) -> usize {
++        self.store.len()
++    }
++
++    pub fn transaction(&self, i: usize) -> Option<TxRef<'_>> {
++        self.store.tx(i)
++    }
++
++    /// The transactions in the order they were read.
++    pub fn transactions(
++        &self,
++    ) -> impl DoubleEndedIterator<Item = TxRef<'_>> + ExactSizeIterator + '_ {
++        self.store.iter()
++    }
++
++    /// As `binary_search_by_key(time, Transaction::get_end_time)` on the list of transactions.
++    pub fn binary_search_by_end_time(&self, time: &BigUint) -> Result<usize, usize> {
++        self.store.binary_search_by_end_time(time)
++    }
++}
++
++// `Debug` and serde read and write what they did when the transactions were a `Vec<Transaction>`.
++struct List<'a>(&'a Store);
++
++impl Debug for List<'_> {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.debug_list().entries(self.0.iter()).finish()
++    }
++}
++
++impl Serialize for List<'_> {
++    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
++        serializer.collect_seq(self.0.iter().map(|t| t.to_transaction()))
++    }
++}
++
++impl Debug for TxGenerator {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.debug_struct("TxGenerator")
++            .field("id", &self.id)
++            .field("stream_id", &self.stream_id)
++            .field("name", &self.name)
++            .field("transactions", &List(&self.store))
++            .finish()
++    }
++}
++
++impl Serialize for TxGenerator {
++    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
++        use serde::ser::SerializeStruct;
++        let mut s = serializer.serialize_struct("TxGenerator", 4)?;
++        s.serialize_field("id", &self.id)?;
++        s.serialize_field("stream_id", &self.stream_id)?;
++        s.serialize_field("name", &self.name)?;
++        s.serialize_field("transactions", &List(&self.store))?;
++        s.end()
++    }
++}
++
++impl<'de> Deserialize<'de> for TxGenerator {
++    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
++        #[derive(Deserialize)]
++        #[serde(rename = "TxGenerator")]
++        struct Plain {
++            id: GeneratorId,
++            stream_id: StreamId,
++            name: String,
++            transactions: Vec<Transaction>,
++        }
++        let p = Plain::deserialize(deserializer)?;
++        Ok(TxGenerator {
++            id: p.id,
++            stream_id: p.stream_id,
++            name: p.name,
++            store: p.transactions.into_iter().collect(),
++        })
++    }
+ }
+ 
+ impl PartialEq<Self> for TxGenerator {
+@@ -263,7 +345,7 @@ impl FTR {
+         if let Some(stream) = self.tx_streams.get(&stream_id) {
+             for gen_id in &stream.generators {
+                 if let Some(gen) = self.tx_generators.get_mut(gen_id) {
+-                    gen.transactions.clear();
++                    gen.store = Store::default();
+                 }
+             }
+         }
+diff --git a/ftr_parser/src/ftr_parser.rs b/ftr_parser/src/ftr_parser.rs
+index 2fa9ff3..fd5f43f 100644
+--- a/ftr_parser/src/ftr_parser.rs
++++ b/ftr_parser/src/ftr_parser.rs
+@@ -6,9 +6,10 @@ use lz4_flex::decompress_into;
+ use num_bigint::{BigInt, BigUint};
+ 
+ use crate::cbor_decoder::CborDecoder;
++use crate::store::{ParsedAttr, Value};
+ use crate::types::{
+-    Attribute, AttributeType, DataType, Event, FtrResult, GeneratorId, NameId, StreamId, Timescale,
+-    Transaction, TransactionId, TxGenerator, TxRelation, TxStream, FTR,
++    AttributeType, Event, FtrResult, GeneratorId, NameId, StreamId, Timescale,
++    TransactionId, TxGenerator, TxRelation, TxStream, FTR,
+ };
+ 
+ const INFO_CHUNK: u64 = 6;
+@@ -327,7 +328,7 @@ impl<'a> FtrParser<'a> {
+                 id: gen_id,
+                 name: name.clone(),
+                 stream_id,
+-                transactions: vec![],
++                store: Default::default(),
+             };
+ 
+             self.ftr.tx_generators.insert(gen_id, generator);
+@@ -349,6 +350,8 @@ impl<'a> FtrParser<'a> {
+ 
+         let mut current_ends: HashMap<GeneratorId, Vec<BigUint>> = HashMap::new();
+ 
++        let mut attributes: Vec<ParsedAttr> = vec![];
++
+         while let Ok(next_tx) = cbd.peek() {
+             if next_tx == 0xff {
+                 break;
+@@ -356,7 +359,7 @@ impl<'a> FtrParser<'a> {
+             let arr_len = cbd.read_array_length()?;
+ 
+             let mut event = Event::default();
+-            let mut attributes: std::vec::Vec<Attribute> = vec![];
++            attributes.clear();
+ 
+             for _ in 0..arr_len {
+                 let tag = cbd.read_tag()?;
+@@ -431,25 +434,18 @@ impl<'a> FtrParser<'a> {
+                 }
+             };
+ 
+-            let mut tx = Transaction {
+-                event,
+-                attributes,
+-                inc_relations: vec![],
+-                out_relations: vec![],
+-                row,
+-            };
+-
+-            for rel in &self.ftr.tx_relations {
+-                if rel.source_tx_id == tx.event.tx_id {
+-                    tx.out_relations.push(rel.clone());
+-                } else if rel.sink_tx_id == tx.event.tx_id {
+-                    tx.inc_relations.push(rel.clone());
++            let ftr = &mut *self.ftr;
++            if let Some(generator) = ftr.tx_generators.get_mut(&event.gen_id) {
++                let tx_id = event.tx_id;
++                generator
++                    .store
++                    .push_parsed(event, row, &attributes, &ftr.str_dict);
++                if ftr.path.is_none() {
++                    generator.store.defer_relations(ftr.tx_relations.len());
++                } else {
++                    generator.store.attach(tx_id, &[&ftr.tx_relations]);
+                 }
+             }
+-
+-            if let Some(generator) = self.ftr.tx_generators.get_mut(&tx.event.gen_id) {
+-                generator.transactions.push(tx);
+-            }
+         }
+         Ok(())
+     }
+@@ -480,9 +476,9 @@ impl<'a> FtrParser<'a> {
+                 } else {
+                     let mut stream_id = StreamId(0);
+                     'outer: for curr_gen in &self.ftr.tx_generators {
+-                        for curr_tx in &curr_gen.1.transactions {
+-                            if curr_tx.event.tx_id == from_tx_id
+-                                && curr_tx.event.gen_id == *curr_gen.0
++                        for i in 0..curr_gen.1.store.len() {
++                            let event = curr_gen.1.store.event(i);
++                            if event.tx_id == from_tx_id && event.gen_id == *curr_gen.0
+                             {
+                                 stream_id = curr_gen.1.stream_id;
+                                 break 'outer;
+@@ -560,6 +556,9 @@ impl<'a> FtrParser<'a> {
+             .get_mut(&stream_id)
+             .ok_or_else(|| format!("Cannot find stream with id {:?}", stream_id))?
+             .transactions_loaded = true;
++        for generator in self.ftr.tx_generators.values_mut() {
++            generator.store.shrink();
++        }
+         Ok(())
+     }
+ 
+@@ -567,47 +566,23 @@ impl<'a> FtrParser<'a> {
+         &self,
+         cbd: &mut CborDecoder<R>,
+         attribute_type: u64,
+-    ) -> FtrResult<Attribute> {
++    ) -> FtrResult<ParsedAttr> {
+         let name_id = NameId(cbd.read_int()? as usize);
+         let data_type = cbd.read_int()?;
+         let data_type_with_value = match data_type as u8 {
+-            BOOLEAN => DataType::Boolean(cbd.read_boolean()?),
+-            ENUMERATION => DataType::Enumeration(
+-                self.ftr
+-                    .str_dict
+-                    .get(&NameId(cbd.read_int()? as usize))
+-                    .ok_or("Cannot find enum entry in string dictionary")?
+-                    .clone(),
+-            ),
+-            INTEGER => DataType::Integer(cbd.read_int()?),
+-            UNSIGNED => DataType::Unsigned(cbd.read_int()? as u64),
+-            FLOATING_POINT_NUMBER => DataType::FloatingPointNumber(cbd.read_float()?),
+-            BIT_VECTOR => DataType::BitVector(
+-                self.ftr
+-                    .str_dict
+-                    .get(&NameId(cbd.read_int()? as usize))
+-                    .ok_or("Cannot find bit vector entry in string dictionary")?
+-                    .clone(),
+-            ),
+-            LOGIC_VECTOR => DataType::LogicVector(
+-                self.ftr
+-                    .str_dict
+-                    .get(&NameId(cbd.read_int()? as usize))
+-                    .ok_or("Cannot find logic vector entry in string dictionary")?
+-                    .clone(),
+-            ),
+-            FIXED_POINT_INTEGER => DataType::FixedPointInteger(cbd.read_float()?),
+-            UNSIGNED_FIXED_POINT_INTEGER => DataType::UnsignedFixedPointInteger(cbd.read_float()?),
+-            POINTER => DataType::Pointer(cbd.read_int()? as u64),
+-            STRING => DataType::String(
+-                self.ftr
+-                    .str_dict
+-                    .get(&NameId(cbd.read_int()? as usize))
+-                    .ok_or("Cannot find string entry in string dictionary")?
+-                    .clone(),
+-            ),
+-            TIME => DataType::Time(cbd.read_int()? as u64),
+-            _ => DataType::Error,
++            BOOLEAN => Value::Boolean(cbd.read_boolean()?),
++            ENUMERATION => Value::Enumeration(self.lookup(cbd, "Cannot find enum entry in string dictionary")?),
++            INTEGER => Value::Integer(cbd.read_int()?),
++            UNSIGNED => Value::Unsigned(cbd.read_int()? as u64),
++            FLOATING_POINT_NUMBER => Value::FloatingPointNumber(cbd.read_float()?),
++            BIT_VECTOR => Value::BitVector(self.lookup(cbd, "Cannot find bit vector entry in string dictionary")?),
++            LOGIC_VECTOR => Value::LogicVector(self.lookup(cbd, "Cannot find logic vector entry in string dictionary")?),
++            FIXED_POINT_INTEGER => Value::FixedPointInteger(cbd.read_float()?),
++            UNSIGNED_FIXED_POINT_INTEGER => Value::UnsignedFixedPointInteger(cbd.read_float()?),
++            POINTER => Value::Pointer(cbd.read_int()? as u64),
++            STRING => Value::String(self.lookup(cbd, "Cannot find string entry in string dictionary")?),
++            TIME => Value::Time(cbd.read_int()? as u64),
++            _ => Value::Error,
+         };
+ 
+         let kind = match attribute_type {
+@@ -617,30 +592,30 @@ impl<'a> FtrParser<'a> {
+             _ => AttributeType::NONE,
+         };
+ 
+-        Ok(Attribute {
++        if !self.ftr.str_dict.contains_key(&name_id) {
++            return Err("Cannot find attribute name".into());
++        }
++        Ok(ParsedAttr {
+             kind,
+-            name: self
+-                .ftr
+-                .str_dict
+-                .get(&name_id)
+-                .ok_or("Cannot find attribute name")?
+-                .clone(),
+-            data_type: data_type_with_value,
++            name: name_id,
++            value: data_type_with_value,
+         })
+     }
++
++    fn lookup<R: Read + Seek>(&self, cbd: &mut CborDecoder<R>, error: &str) -> FtrResult<NameId> {
++        let id = NameId(cbd.read_int()? as usize);
++        if self.ftr.str_dict.contains_key(&id) {
++            Ok(id)
++        } else {
++            Err(error.into())
++        }
++    }
+ }
+ 
+ // TODO please improve this
+ pub(super) fn connect_relations_and_transactions(ftr: &mut FTR) {
+     for gen in ftr.tx_generators.values_mut() {
+-        for tx in gen.transactions.iter_mut() {
+-            for rel in &ftr.tx_relations {
+-                if rel.source_tx_id == tx.event.tx_id {
+-                    tx.out_relations.push(rel.clone());
+-                } else if rel.sink_tx_id == tx.event.tx_id {
+-                    tx.inc_relations.push(rel.clone());
+-                }
+-            }
+-        }
++        gen.store.connect(&ftr.tx_relations);
++        gen.store.shrink();
+     }
+ }
+diff --git b/ftr_parser/src/store.rs b/ftr_parser/src/store.rs
+new file mode 100644
+index 0000000..b598c37
+--- /dev/null
++++ b/ftr_parser/src/store.rs
+@@ -0,0 +1,446 @@
++//! How a generator stores its transactions: in `proven_containers`, used as they are.
++//! A `Transaction` is built only when one is asked for.
++
++use num_bigint::BigUint;
++use proven_containers::{Rows, TextList};
++use std::fmt;
++
++use crate::types::{
++    Attribute, AttributeType, DataType, Event, GeneratorId, NameId, StreamId, Transaction,
++    TransactionId, TxRelation,
++};
++
++/// Transactions per segment. A full segment is shrunk, so loading never copies a large buffer.
++const SEG: usize = 256;
++
++/// `DataType` with its string given as `S`.
++#[derive(Clone, Copy)]
++pub(crate) enum Value<S> {
++    Boolean(bool),
++    Enumeration(S),
++    Integer(i64),
++    Unsigned(u64),
++    FloatingPointNumber(f32),
++    BitVector(S),
++    LogicVector(S),
++    FixedPointInteger(f32),
++    UnsignedFixedPointInteger(f32),
++    Pointer(u64),
++    String(S),
++    Time(u64),
++    Error,
++}
++
++impl<S> Value<S> {
++    fn map<T>(self, f: impl FnOnce(S) -> T) -> Value<T> {
++        match self {
++            Value::Boolean(b) => Value::Boolean(b),
++            Value::Enumeration(s) => Value::Enumeration(f(s)),
++            Value::Integer(i) => Value::Integer(i),
++            Value::Unsigned(u) => Value::Unsigned(u),
++            Value::FloatingPointNumber(x) => Value::FloatingPointNumber(x),
++            Value::BitVector(s) => Value::BitVector(f(s)),
++            Value::LogicVector(s) => Value::LogicVector(f(s)),
++            Value::FixedPointInteger(x) => Value::FixedPointInteger(x),
++            Value::UnsignedFixedPointInteger(x) => Value::UnsignedFixedPointInteger(x),
++            Value::Pointer(u) => Value::Pointer(u),
++            Value::String(s) => Value::String(f(s)),
++            Value::Time(u) => Value::Time(u),
++            Value::Error => Value::Error,
++        }
++    }
++}
++
++impl Value<&str> {
++    fn owned(self) -> DataType {
++        match self {
++            Value::Boolean(b) => DataType::Boolean(b),
++            Value::Enumeration(s) => DataType::Enumeration(s.into()),
++            Value::Integer(i) => DataType::Integer(i),
++            Value::Unsigned(u) => DataType::Unsigned(u),
++            Value::FloatingPointNumber(x) => DataType::FloatingPointNumber(x),
++            Value::BitVector(s) => DataType::BitVector(s.into()),
++            Value::LogicVector(s) => DataType::LogicVector(s.into()),
++            Value::FixedPointInteger(x) => DataType::FixedPointInteger(x),
++            Value::UnsignedFixedPointInteger(x) => DataType::UnsignedFixedPointInteger(x),
++            Value::Pointer(u) => DataType::Pointer(u),
++            Value::String(s) => DataType::String(s.into()),
++            Value::Time(u) => DataType::Time(u),
++            Value::Error => DataType::Error,
++        }
++    }
++}
++
++fn borrowed(d: &DataType) -> Value<&str> {
++    match d {
++        DataType::Boolean(b) => Value::Boolean(*b),
++        DataType::Enumeration(s) => Value::Enumeration(s),
++        DataType::Integer(i) => Value::Integer(*i),
++        DataType::Unsigned(u) => Value::Unsigned(*u),
++        DataType::FloatingPointNumber(x) => Value::FloatingPointNumber(*x),
++        DataType::BitVector(s) => Value::BitVector(s),
++        DataType::LogicVector(s) => Value::LogicVector(s),
++        DataType::FixedPointInteger(x) => Value::FixedPointInteger(*x),
++        DataType::UnsignedFixedPointInteger(x) => Value::UnsignedFixedPointInteger(*x),
++        DataType::Pointer(u) => Value::Pointer(*u),
++        DataType::String(s) => Value::String(s),
++        DataType::Time(u) => Value::Time(*u),
++        DataType::Error => Value::Error,
++    }
++}
++
++/// An attribute as read from the file, its strings still dictionary ids.
++pub(crate) struct ParsedAttr {
++    pub kind: AttributeType,
++    pub name: NameId,
++    pub value: Value<NameId>,
++}
++
++#[derive(Clone)]
++struct Record {
++    event: Event,
++    row: usize,
++}
++
++#[derive(Clone)]
++struct AttrRec {
++    kind: AttributeType,
++    name: u32,
++    value: Value<u32>,
++}
++
++#[derive(Clone)]
++struct RelRec {
++    name: u32,
++    source_tx_id: TransactionId,
++    sink_tx_id: TransactionId,
++    source_stream_id: StreamId,
++    sink_stream_id: StreamId,
++}
++
++/// Rows of up to `SEG` transactions and the texts their items point into.
++#[derive(Clone)]
++struct Segment<T> {
++    rows: Rows<T>,
++    text: TextList,
++}
++
++/// One row per transaction, in segments.
++#[derive(Clone)]
++struct Column<T> {
++    segments: Vec<Segment<T>>,
++    rows: usize,
++    // sizes of the segment being filled, as capacity hints for the next one
++    items: usize,
++    texts: usize,
++    bytes: usize,
++}
++
++impl<T: Clone> Column<T> {
++    fn new() -> Self {
++        Column { segments: Vec::new(), rows: 0, items: 0, texts: 0, bytes: 0 }
++    }
++
++    /// The segment taking the next row.
++    fn open(&mut self) -> &mut Segment<T> {
++        if self.rows == self.segments.len() * SEG {
++            self.shrink();
++            let room = |n: usize| n + n / 64;
++            self.segments.push(Segment {
++                rows: Rows::with_capacity(if self.rows == 0 { 0 } else { SEG }, room(self.items)),
++                text: TextList::with_capacity(room(self.texts), room(self.bytes)),
++            });
++            (self.items, self.texts, self.bytes) = (0, 0, 0);
++        }
++        let last = self.segments.len() - 1;
++        &mut self.segments[last]
++    }
++
++    fn push_text(&mut self, text: &str) -> u32 {
++        self.texts += 1;
++        self.bytes += text.len();
++        let list = &mut self.open().text;
++        let at = list.len() as u32;
++        // More than 4 GiB of text in one segment does not fit in a browser.
++        assert!(list.push(text).is_ok(), "segment text full");
++        at
++    }
++
++    fn push_item(&mut self, item: T) {
++        self.items += 1;
++        assert!(self.open().rows.push(item).is_ok(), "segment rows full");
++    }
++
++    fn end_row(&mut self) {
++        self.open().rows.end_row();
++        self.rows += 1;
++    }
++
++    /// The row and the texts of its segment. Rows not yet built are empty.
++    fn get(&self, i: usize) -> (&[T], Option<&TextList>) {
++        match self.segments.get(i / SEG) {
++            Some(s) => (s.rows.get(i % SEG).unwrap_or(&[]), Some(&s.text)),
++            None => (&[], None),
++        }
++    }
++
++    fn shrink(&mut self) {
++        if let Some(s) = self.segments.last_mut() {
++            s.rows.shrink_to_fit();
++            s.text.shrink_to_fit();
++        }
++    }
++}
++
++fn text(list: Option<&TextList>, i: u32) -> &str {
++    list.and_then(|l| l.get(i as usize)).unwrap_or_default()
++}
++
++#[derive(Clone)]
++pub(crate) struct Store {
++    records: Vec<Record>,
++    attributes: Column<AttrRec>,
++    incoming: Column<RelRec>,
++    outgoing: Column<RelRec>,
++    /// Loading from bytes only: how many relations were known when each transaction was read.
++    pending: Vec<u32>,
++}
++
++impl Default for Store {
++    fn default() -> Self {
++        Store {
++            records: Vec::new(),
++            attributes: Column::new(),
++            incoming: Column::new(),
++            outgoing: Column::new(),
++            pending: Vec::new(),
++        }
++    }
++}
++
++impl Store {
++    fn push_record<'s>(
++        &mut self,
++        event: Event,
++        row: usize,
++        attributes: impl Iterator<Item = (AttributeType, &'s str, Value<&'s str>)>,
++    ) {
++        self.records.push(Record { event, row });
++        let column = &mut self.attributes;
++        for (kind, name, value) in attributes {
++            let name = column.push_text(name);
++            let value = value.map(|s| column.push_text(s));
++            column.push_item(AttrRec { kind, name, value });
++        }
++        column.end_row();
++    }
++
++    /// Every dictionary id in `attributes` was looked up when it was read.
++    pub(crate) fn push_parsed(
++        &mut self,
++        event: Event,
++        row: usize,
++        attributes: &[ParsedAttr],
++        dict: &std::collections::HashMap<NameId, String>,
++    ) {
++        let get = |id: NameId| dict.get(&id).map(String::as_str).unwrap_or_default();
++        self.push_record(
++            event,
++            row,
++            attributes.iter().map(|a| (a.kind.clone(), get(a.name), a.value.map(get))),
++        );
++    }
++
++    fn push_owned(&mut self, tx: Transaction) {
++        self.push_record(
++            tx.event,
++            tx.row,
++            tx.attributes.iter().map(|a| (a.kind.clone(), a.name.as_str(), borrowed(&a.data_type))),
++        );
++        for r in &tx.inc_relations {
++            push_relation(&mut self.incoming, r);
++        }
++        self.incoming.end_row();
++        for r in &tx.out_relations {
++            push_relation(&mut self.outgoing, r);
++        }
++        self.outgoing.end_row();
++    }
++
++    pub(crate) fn defer_relations(&mut self, known: usize) {
++        self.pending.push(known as u32);
++    }
++
++    /// Adds the relation row of the next transaction that has none.
++    pub(crate) fn attach(&mut self, tx_id: TransactionId, relations: &[&[TxRelation]]) {
++        for list in relations {
++            for rel in *list {
++                if rel.source_tx_id == tx_id {
++                    push_relation(&mut self.outgoing, rel);
++                } else if rel.sink_tx_id == tx_id {
++                    push_relation(&mut self.incoming, rel);
++                }
++            }
++        }
++        self.incoming.end_row();
++        self.outgoing.end_row();
++    }
++
++    /// The end of loading from bytes: each transaction gets the relations known
++    /// when it was read, then all relations once more.
++    pub(crate) fn connect(&mut self, relations: &[TxRelation]) {
++        let pending = std::mem::take(&mut self.pending);
++        for (i, known) in pending.into_iter().enumerate() {
++            let tx_id = self.records[i].event.tx_id;
++            self.attach(tx_id, &[&relations[..known as usize], relations]);
++        }
++    }
++
++    pub(crate) fn shrink(&mut self) {
++        self.records.shrink_to_fit();
++        self.attributes.shrink();
++        self.incoming.shrink();
++        self.outgoing.shrink();
++    }
++
++    pub(crate) fn len(&self) -> usize {
++        self.records.len()
++    }
++
++    pub(crate) fn event(&self, i: usize) -> &Event {
++        &self.records[i].event
++    }
++
++    pub(crate) fn tx(&self, i: usize) -> Option<TxRef<'_>> {
++        (i < self.len()).then_some(TxRef { store: self, i })
++    }
++
++    pub(crate) fn iter(&self) -> impl DoubleEndedIterator<Item = TxRef<'_>> + ExactSizeIterator + '_ {
++        (0..self.len()).map(move |i| TxRef { store: self, i })
++    }
++
++    pub(crate) fn binary_search_by_end_time(&self, time: &BigUint) -> Result<usize, usize> {
++        self.records.binary_search_by_key(time, |r| r.event.end_time.clone())
++    }
++}
++
++impl FromIterator<Transaction> for Store {
++    fn from_iter<I: IntoIterator<Item = Transaction>>(txs: I) -> Self {
++        let mut store = Store::default();
++        for tx in txs {
++            store.push_owned(tx);
++        }
++        store.shrink();
++        store
++    }
++}
++
++fn push_relation(column: &mut Column<RelRec>, r: &TxRelation) {
++    let name = column.push_text(&r.name);
++    column.push_item(RelRec {
++        name,
++        source_tx_id: r.source_tx_id,
++        sink_tx_id: r.sink_tx_id,
++        source_stream_id: r.source_stream_id,
++        sink_stream_id: r.sink_stream_id,
++    });
++}
++
++fn relations(column: &Column<RelRec>, i: usize) -> impl ExactSizeIterator<Item = TxRelation> + '_ {
++    let (row, list) = column.get(i);
++    row.iter().map(move |r| TxRelation {
++        name: text(list, r.name).into(),
++        source_tx_id: r.source_tx_id,
++        sink_tx_id: r.sink_tx_id,
++        source_stream_id: r.source_stream_id,
++        sink_stream_id: r.sink_stream_id,
++    })
++}
++
++/// A stored transaction.
++#[derive(Clone, Copy)]
++pub struct TxRef<'a> {
++    store: &'a Store,
++    i: usize,
++}
++
++impl<'a> TxRef<'a> {
++    pub fn get_tx_id(&self) -> TransactionId {
++        self.store.event(self.i).tx_id
++    }
++
++    pub fn get_gen_id(&self) -> GeneratorId {
++        self.store.event(self.i).gen_id
++    }
++
++    pub fn get_start_time(&self) -> BigUint {
++        self.store.event(self.i).start_time.clone()
++    }
++
++    pub fn get_end_time(&self) -> BigUint {
++        self.store.event(self.i).end_time.clone()
++    }
++
++    pub fn row(&self) -> usize {
++        self.store.records[self.i].row
++    }
++
++    pub fn attributes(&self) -> impl ExactSizeIterator<Item = AttrRef<'a>> + 'a {
++        let (row, list) = self.store.attributes.get(self.i);
++        row.iter().map(move |rec| AttrRef { rec, list })
++    }
++
++    pub fn inc_relations(&self) -> impl ExactSizeIterator<Item = TxRelation> + 'a {
++        relations(&self.store.incoming, self.i)
++    }
++
++    pub fn out_relations(&self) -> impl ExactSizeIterator<Item = TxRelation> + 'a {
++        relations(&self.store.outgoing, self.i)
++    }
++
++    pub fn to_transaction(&self) -> Transaction {
++        Transaction {
++            event: self.store.event(self.i).clone(),
++            attributes: self.attributes().map(|a| a.to_attribute()).collect(),
++            inc_relations: self.inc_relations().collect(),
++            out_relations: self.out_relations().collect(),
++            row: self.row(),
++        }
++    }
++}
++
++impl fmt::Debug for TxRef<'_> {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        self.to_transaction().fmt(f)
++    }
++}
++
++/// A stored attribute.
++#[derive(Clone, Copy)]
++pub struct AttrRef<'a> {
++    rec: &'a AttrRec,
++    list: Option<&'a TextList>,
++}
++
++impl<'a> AttrRef<'a> {
++    pub fn name(&self) -> &'a str {
++        text(self.list, self.rec.name)
++    }
++
++    pub fn kind(&self) -> AttributeType {
++        self.rec.kind.clone()
++    }
++
++    pub fn data_type(&self) -> DataType {
++        let list = self.list;
++        self.rec.value.map(|i| text(list, i)).owned()
++    }
++
++    pub fn value(&self) -> String {
++        self.to_attribute().value()
++    }
++
++    pub fn to_attribute(&self) -> Attribute {
++        Attribute { kind: self.kind(), name: self.name().into(), data_type: self.data_type() }
++    }
++}
+diff --git a/surfer/libsurfer/src/drawing_canvas.rs b/surfer/libsurfer/src/drawing_canvas.rs
+index 530269d..4de3baf 100644
+--- a/surfer/libsurfer/src/drawing_canvas.rs
++++ b/surfer/libsurfer/src/drawing_canvas.rs
+@@ -510,7 +510,7 @@ impl SystemState {
+         let mut out_relation_tx_ids = vec![];
+ 
+         let (focused_tx_ref, old_focused_tx) = &waves.focused_transaction;
+-        let mut new_focused_tx: Option<&Transaction> = None;
++        let mut new_focused_tx: Option<Transaction> = None;
+ 
+         let viewport = waves.viewports[viewport_idx];
+         let range = waves.time_range();
+@@ -573,16 +573,12 @@ impl SystemState {
+             for generator in generators {
+                 // find first visible transaction
+                 let first_visible_transaction_index =
+-                    match generator.transactions.binary_search_by_key(
+-                        &first_visible_timestamp,
+-                        ftr_parser::types::Transaction::get_end_time,
+-                    ) {
++                    match generator.binary_search_by_end_time(&first_visible_timestamp) {
+                         Ok(i) | Err(i) => i,
+                     }
+                     .saturating_sub(1);
+                 let transactions = generator
+-                    .transactions
+-                    .iter()
++                    .transactions()
+                     .skip(first_visible_transaction_index);
+ 
+                 let mut last_px = f32::NAN;
+@@ -600,7 +596,7 @@ impl SystemState {
+                     if let Some(focused_tx_ref) = focused_tx_ref
+                         && curr_tx_id == focused_tx_ref.id
+                     {
+-                        new_focused_tx = Some(tx);
++                        new_focused_tx = Some(tx.to_transaction());
+                     }
+ 
+                     let min_px = viewport.pixel_from_time(
+@@ -622,8 +618,8 @@ impl SystemState {
+                     last_px = max_px;
+ 
+                     displayed_transactions.push(TransactionRef { id: curr_tx_id });
+-                    let min = Pos2::new(min_px, cfg.line_height * tx.row as f32 + 4.0);
+-                    let max = Pos2::new(max_px, cfg.line_height * (tx.row + 1) as f32 - 4.0);
++                    let min = Pos2::new(min_px, cfg.line_height * tx.row() as f32 + 4.0);
++                    let max = Pos2::new(max_px, cfg.line_height * (tx.row() + 1) as f32 - 4.0);
+ 
+                     let tx_ref = TransactionRef { id: curr_tx_id };
+                     draw_commands.insert(
+@@ -652,7 +648,7 @@ impl SystemState {
+             for rel in &focused_tx.out_relations {
+                 out_relation_tx_ids.push(TransactionRef { id: rel.sink_tx_id });
+             }
+-            if old_focused_tx.is_none() || Some(focused_tx) != old_focused_tx.as_ref() {
++            if old_focused_tx.is_none() || Some(&focused_tx) != old_focused_tx.as_ref() {
+                 msgs.push(Message::FocusTransaction(
+                     focused_tx_ref.clone(),
+                     Some(focused_tx.clone()),
+diff --git a/surfer/libsurfer/src/tooltips.rs b/surfer/libsurfer/src/tooltips.rs
+index 84c9e13..f582848 100644
+--- a/surfer/libsurfer/src/tooltips.rs
++++ b/surfer/libsurfer/src/tooltips.rs
+@@ -1,6 +1,6 @@
+ use egui::{Response, Ui};
+ use egui_extras::{Column, TableBuilder};
+-use ftr_parser::types::Transaction;
++use ftr_parser::types::{Transaction, TxRef};
+ use num::BigUint;
+ 
+ use crate::{
+@@ -14,13 +14,12 @@ fn find_transaction<'a>(
+     waves: &'a WaveData,
+     gen_ref: &TransactionStreamRef,
+     tx_ref: &TransactionRef,
+-) -> Option<&'a Transaction> {
++) -> Option<TxRef<'a>> {
+     let txs = waves.inner.as_transactions()?;
+     let gen_id = gen_ref.gen_id?;
+     let generator = txs.get_generator(gen_id)?;
+     generator
+-        .transactions
+-        .iter()
++        .transactions()
+         .find(|transaction| transaction.get_tx_id() == tx_ref.id)
+ }
+ 
+@@ -81,7 +80,7 @@ pub(crate) fn handle_transaction_tooltip(
+         .on_hover_ui(|ui| {
+             if let Some(tx) = find_transaction(waves, gen_ref, tx_ref) {
+                 ui.set_max_width(ui.spacing().tooltip_width);
+-                ui.add(egui::Label::new(transaction_tooltip_text(waves, tx)));
++                ui.add(egui::Label::new(transaction_tooltip_text(waves, &tx.to_transaction())));
+             } else {
+                 ui.label("Transaction unavailable");
+             }
+@@ -92,7 +91,7 @@ pub(crate) fn handle_transaction_tooltip(
+             // is most likely still a better approach.
+             // Feel free to use some Rust magic to only do it once though...
+             if let Some(tx) = find_transaction(waves, gen_ref, tx_ref) {
+-                transaction_tooltip_table(ui, tx);
++                transaction_tooltip_table(ui, &tx.to_transaction());
+             } else {
+                 ui.label("Transaction details unavailable");
+             }
+diff --git a/surfer/libsurfer/src/transaction_container.rs b/surfer/libsurfer/src/transaction_container.rs
+index 22cc633..9ea499b 100644
+--- a/surfer/libsurfer/src/transaction_container.rs
++++ b/surfer/libsurfer/src/transaction_container.rs
+@@ -1,7 +1,7 @@
+ use crate::time::{TimeScale, TimeUnit};
+ use crate::wave_container::MetaData;
+ use ftr_parser::types::{
+-    FTR, GeneratorId, StreamId, Transaction, TransactionId, TxGenerator, TxStream,
++    FTR, GeneratorId, StreamId, Transaction, TransactionId, TxGenerator, TxRef, TxStream,
+ };
+ use itertools::Itertools;
+ use num::BigUint;
+@@ -36,12 +36,12 @@ impl TransactionContainer {
+     }
+ 
+     #[must_use]
+-    pub fn get_transaction(&self, transaction_ref: &TransactionRef) -> Option<&Transaction> {
+-        self.inner.tx_generators.values().find_map(|g| {
+-            g.transactions
+-                .iter()
+-                .find(|tx| tx.get_tx_id() == transaction_ref.id)
+-        })
++    pub fn get_transaction(&self, transaction_ref: &TransactionRef) -> Option<Transaction> {
++        self.inner
++            .tx_generators
++            .values()
++            .find_map(|g| g.transactions().find(|tx| tx.get_tx_id() == transaction_ref.id))
++            .map(|tx| tx.to_transaction())
+     }
+ 
+     #[must_use]
+@@ -61,9 +61,8 @@ impl TransactionContainer {
+     pub fn get_transactions_from_generator(&self, gen_id: GeneratorId) -> Vec<TransactionId> {
+         self.get_generator(gen_id)
+             .unwrap()
+-            .transactions
+-            .iter()
+-            .map(ftr_parser::types::Transaction::get_tx_id)
++            .transactions()
++            .map(|tx| TxRef::get_tx_id(&tx))
+             .collect_vec()
+     }
+ 
+@@ -76,9 +75,8 @@ impl TransactionContainer {
+             .flat_map(|g| {
+                 self.get_generator(*g)
+                     .unwrap()
+-                    .transactions
+-                    .iter()
+-                    .map(ftr_parser::types::Transaction::get_tx_id)
++                    .transactions()
++                    .map(|tx| tx.get_tx_id())
+                     .collect_vec()
+             })
+             .collect()
+diff --git a/surfer/libsurfer/src/transactions.rs b/surfer/libsurfer/src/transactions.rs
+index ea24c22..af80776 100644
+--- a/surfer/libsurfer/src/transactions.rs
++++ b/surfer/libsurfer/src/transactions.rs
+@@ -1,7 +1,8 @@
+ use egui::{Layout, RichText, TextWrapMode, Ui};
+ use egui_extras::{Column, TableBody, TableBuilder};
+ use emath::Align;
+-use ftr_parser::types::Transaction;
++use ftr_parser::types::{Transaction, TxGenerator};
++use std::borrow::Cow;
+ use itertools::Itertools;
+ use num::BigUint;
+ 
+@@ -63,7 +64,8 @@ impl SystemState {
+         };
+         let Some(focused_transaction) = focused_transaction
+             .as_ref()
+-            .or_else(|| transactions.get_transaction(transaction_ref))
++            .map(Cow::Borrowed)
++            .or_else(|| transactions.get_transaction(transaction_ref).map(Cow::Owned))
+         else {
+             return;
+         };
+@@ -74,7 +76,7 @@ impl SystemState {
+             .show(ui, |ui| {
+                 ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
+                 self.handle_pointer_in_ui(ui, msgs);
+-                draw_focused_transaction_details(ui, transactions, focused_transaction);
++                draw_focused_transaction_details(ui, transactions, &focused_transaction);
+             });
+     }
+ }
+@@ -267,10 +269,10 @@ fn draw_focused_transaction_details(
+ }
+ 
+ pub fn calculate_rows_of_stream(
+-    transactions: &[Transaction],
++    transactions: &TxGenerator,
+     last_times_on_row: &mut Vec<(BigUint, BigUint)>,
+ ) {
+-    for transaction in transactions {
++    for transaction in transactions.transactions() {
+         let mut curr_row = 0;
+         let start_time = transaction.get_start_time();
+         let end_time = transaction.get_end_time();
+diff --git a/surfer/libsurfer/src/wave_data.rs b/surfer/libsurfer/src/wave_data.rs
+index 0f486b3..b7474a8 100644
+--- a/surfer/libsurfer/src/wave_data.rs
++++ b/surfer/libsurfer/src/wave_data.rs
+@@ -679,7 +679,7 @@ impl WaveData {
+             let Some(generator) = transactions.get_generator(gen_id) else {
+                 return;
+             };
+-            generator.transactions.is_empty()
++            generator.transaction_count() == 0
+         };
+         if is_empty {
+             info!("(Generator {gen_id}) Loading transactions into memory!");
+@@ -696,7 +696,7 @@ impl WaveData {
+         let Some(generator) = transactions.get_generator(gen_id) else {
+             return;
+         };
+-        calculate_rows_of_stream(&generator.transactions, &mut last_times_on_row);
++        calculate_rows_of_stream(generator, &mut last_times_on_row);
+ 
+         let new_gen = DisplayedItem::Stream(DisplayedStream {
+             display_name: gen_ref.name.clone(),
+@@ -751,7 +751,7 @@ impl WaveData {
+                 .unwrap()
+                 .get_generator(*gen_id)
+                 .unwrap();
+-            calculate_rows_of_stream(&generator.transactions, &mut last_times_on_row);
++            calculate_rows_of_stream(generator, &mut last_times_on_row);
+         }
+ 
+         let new_stream = DisplayedItem::Stream(DisplayedStream {

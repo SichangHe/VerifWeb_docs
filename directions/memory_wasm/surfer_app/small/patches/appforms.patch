@@ -1,0 +1,445 @@
+diff --git a/ftr_parser/src/types.rs b/ftr_parser/src/types.rs
+index e472d8c..1b3a137 100644
+--- a/ftr_parser/src/types.rs
++++ b/ftr_parser/src/types.rs
+@@ -146,6 +146,10 @@ impl<'de> Deserialize<'de> for TxGenerator {
+             transactions: Vec<Transaction>,
+         }
+         let p = Plain::deserialize(deserializer)?;
++        let fits = |t: &BigUint| u64::try_from(t).is_ok();
++        if !p.transactions.iter().all(|t| fits(&t.event.start_time) && fits(&t.event.end_time)) {
++            return Err(serde::de::Error::custom("transaction time does not fit in 64 bits"));
++        }
+         Ok(TxGenerator {
+             id: p.id,
+             stream_id: p.stream_id,
+diff --git a/ftr_parser/src/store.rs b/ftr_parser/src/store.rs
+index b598c37..16179f8 100644
+--- a/ftr_parser/src/store.rs
++++ b/ftr_parser/src/store.rs
+@@ -1,8 +1,10 @@
+-//! How a generator stores its transactions: in `proven_containers`, used as they are.
++//! How a generator stores its transactions: in `proven_containers`, used as they are,
++//! with repeated strings stored once, times as `u64` and 16-byte attributes.
+ //! A `Transaction` is built only when one is asked for.
+ 
+ use num_bigint::BigUint;
+ use proven_containers::{Rows, TextList};
++use std::collections::HashMap;
+ use std::fmt;
+ 
+ use crate::types::{
+@@ -96,17 +98,78 @@ pub(crate) struct ParsedAttr {
+     pub value: Value<NameId>,
+ }
+ 
++/// Times are read from the file as `u64`.
+ #[derive(Clone)]
+ struct Record {
+-    event: Event,
++    tx_id: TransactionId,
++    gen_id: GeneratorId,
++    start: u64,
++    end: u64,
+     row: usize,
+ }
+ 
++/// An attribute in 16 bytes: `Value` and `AttributeType` as two tags and 8 bytes.
+ #[derive(Clone)]
+ struct AttrRec {
+-    kind: AttributeType,
++    bits: u64,
+     name: u32,
+-    value: Value<u32>,
++    tag: u8,
++    kind: u8,
++}
++
++impl AttrRec {
++    fn new(kind: AttributeType, name: u32, value: Value<u32>) -> Self {
++        let (tag, bits) = match value {
++            Value::Boolean(b) => (0, b as u64),
++            Value::Enumeration(s) => (1, s.into()),
++            Value::Integer(i) => (2, i as u64),
++            Value::Unsigned(u) => (3, u),
++            Value::FloatingPointNumber(x) => (4, x.to_bits().into()),
++            Value::BitVector(s) => (5, s.into()),
++            Value::LogicVector(s) => (6, s.into()),
++            Value::FixedPointInteger(x) => (7, x.to_bits().into()),
++            Value::UnsignedFixedPointInteger(x) => (8, x.to_bits().into()),
++            Value::Pointer(u) => (9, u),
++            Value::String(s) => (10, s.into()),
++            Value::Time(u) => (11, u),
++            Value::Error => (12, 0),
++        };
++        let kind = match kind {
++            AttributeType::BEGIN => 0,
++            AttributeType::RECORD => 1,
++            AttributeType::END => 2,
++            AttributeType::NONE => 3,
++        };
++        AttrRec { bits, name, tag, kind }
++    }
++
++    fn value(&self) -> Value<u32> {
++        let (s, x) = (self.bits as u32, f32::from_bits(self.bits as u32));
++        match self.tag {
++            0 => Value::Boolean(self.bits != 0),
++            1 => Value::Enumeration(s),
++            2 => Value::Integer(self.bits as i64),
++            3 => Value::Unsigned(self.bits),
++            4 => Value::FloatingPointNumber(x),
++            5 => Value::BitVector(s),
++            6 => Value::LogicVector(s),
++            7 => Value::FixedPointInteger(x),
++            8 => Value::UnsignedFixedPointInteger(x),
++            9 => Value::Pointer(self.bits),
++            10 => Value::String(s),
++            11 => Value::Time(self.bits),
++            _ => Value::Error,
++        }
++    }
++
++    fn kind(&self) -> AttributeType {
++        match self.kind {
++            0 => AttributeType::BEGIN,
++            1 => AttributeType::RECORD,
++            2 => AttributeType::END,
++            _ => AttributeType::NONE,
++        }
++    }
+ }
+ 
+ #[derive(Clone)]
+@@ -118,84 +181,78 @@ struct RelRec {
+     sink_stream_id: StreamId,
+ }
+ 
+-/// Rows of up to `SEG` transactions and the texts their items point into.
+-#[derive(Clone)]
+-struct Segment<T> {
+-    rows: Rows<T>,
+-    text: TextList,
++/// Each different string once.
++#[derive(Clone, Default)]
++struct Texts {
++    list: TextList,
++    ids: HashMap<Box<str>, u32>,
++}
++
++impl Texts {
++    fn intern(&mut self, text: &str) -> u32 {
++        if let Some(&at) = self.ids.get(text) {
++            return at;
++        }
++        let at = self.list.len() as u32;
++        // More than 4 GiB of text does not fit in a browser.
++        assert!(self.list.push(text).is_ok(), "text list full");
++        self.ids.insert(text.into(), at);
++        at
++    }
++
++    fn get(&self, i: u32) -> &str {
++        self.list.get(i as usize).unwrap_or_default()
++    }
+ }
+ 
+-/// One row per transaction, in segments.
++/// One row per transaction, in segments of `SEG` rows.
+ #[derive(Clone)]
+ struct Column<T> {
+-    segments: Vec<Segment<T>>,
++    segments: Vec<Rows<T>>,
+     rows: usize,
+-    // sizes of the segment being filled, as capacity hints for the next one
++    /// Items in the segment being filled, a capacity hint for the next one.
+     items: usize,
+-    texts: usize,
+-    bytes: usize,
+ }
+ 
+ impl<T: Clone> Column<T> {
+     fn new() -> Self {
+-        Column { segments: Vec::new(), rows: 0, items: 0, texts: 0, bytes: 0 }
++        Column { segments: Vec::new(), rows: 0, items: 0 }
+     }
+ 
+     /// The segment taking the next row.
+-    fn open(&mut self) -> &mut Segment<T> {
++    fn open(&mut self) -> &mut Rows<T> {
+         if self.rows == self.segments.len() * SEG {
+             self.shrink();
+-            let room = |n: usize| n + n / 64;
+-            self.segments.push(Segment {
+-                rows: Rows::with_capacity(if self.rows == 0 { 0 } else { SEG }, room(self.items)),
+-                text: TextList::with_capacity(room(self.texts), room(self.bytes)),
+-            });
+-            (self.items, self.texts, self.bytes) = (0, 0, 0);
++            let rows = if self.rows == 0 { 0 } else { SEG };
++            self.segments.push(Rows::with_capacity(rows, self.items + self.items / 64));
++            self.items = 0;
+         }
+         let last = self.segments.len() - 1;
+         &mut self.segments[last]
+     }
+ 
+-    fn push_text(&mut self, text: &str) -> u32 {
+-        self.texts += 1;
+-        self.bytes += text.len();
+-        let list = &mut self.open().text;
+-        let at = list.len() as u32;
+-        // More than 4 GiB of text in one segment does not fit in a browser.
+-        assert!(list.push(text).is_ok(), "segment text full");
+-        at
+-    }
+-
+     fn push_item(&mut self, item: T) {
+         self.items += 1;
+-        assert!(self.open().rows.push(item).is_ok(), "segment rows full");
++        assert!(self.open().push(item).is_ok(), "segment rows full");
+     }
+ 
+     fn end_row(&mut self) {
+-        self.open().rows.end_row();
++        self.open().end_row();
+         self.rows += 1;
+     }
+ 
+-    /// The row and the texts of its segment. Rows not yet built are empty.
+-    fn get(&self, i: usize) -> (&[T], Option<&TextList>) {
+-        match self.segments.get(i / SEG) {
+-            Some(s) => (s.rows.get(i % SEG).unwrap_or(&[]), Some(&s.text)),
+-            None => (&[], None),
+-        }
++    /// The row. Rows not yet built are empty.
++    fn get(&self, i: usize) -> &[T] {
++        self.segments.get(i / SEG).and_then(|s| s.get(i % SEG)).unwrap_or(&[])
+     }
+ 
+     fn shrink(&mut self) {
+         if let Some(s) = self.segments.last_mut() {
+-            s.rows.shrink_to_fit();
+-            s.text.shrink_to_fit();
++            s.shrink_to_fit();
+         }
+     }
+ }
+ 
+-fn text(list: Option<&TextList>, i: u32) -> &str {
+-    list.and_then(|l| l.get(i as usize)).unwrap_or_default()
+-}
+-
+ #[derive(Clone)]
+ pub(crate) struct Store {
+     records: Vec<Record>,
+@@ -204,6 +261,7 @@ pub(crate) struct Store {
+     outgoing: Column<RelRec>,
+     /// Loading from bytes only: how many relations were known when each transaction was read.
+     pending: Vec<u32>,
++    texts: Texts,
+ }
+ 
+ impl Default for Store {
+@@ -214,6 +272,7 @@ impl Default for Store {
+             incoming: Column::new(),
+             outgoing: Column::new(),
+             pending: Vec::new(),
++            texts: Texts::default(),
+         }
+     }
+ }
+@@ -225,14 +284,21 @@ impl Store {
+         row: usize,
+         attributes: impl Iterator<Item = (AttributeType, &'s str, Value<&'s str>)>,
+     ) {
+-        self.records.push(Record { event, row });
+-        let column = &mut self.attributes;
++        // times that came from `u64`; see `FromIterator` for the other caller
++        let time = |t: &BigUint| u64::try_from(t).unwrap_or(u64::MAX);
++        self.records.push(Record {
++            tx_id: event.tx_id,
++            gen_id: event.gen_id,
++            start: time(&event.start_time),
++            end: time(&event.end_time),
++            row,
++        });
+         for (kind, name, value) in attributes {
+-            let name = column.push_text(name);
+-            let value = value.map(|s| column.push_text(s));
+-            column.push_item(AttrRec { kind, name, value });
++            let name = self.texts.intern(name);
++            let value = value.map(|s| self.texts.intern(s));
++            self.attributes.push_item(AttrRec::new(kind, name, value));
+         }
+-        column.end_row();
++        self.attributes.end_row();
+     }
+ 
+     /// Every dictionary id in `attributes` was looked up when it was read.
+@@ -258,11 +324,11 @@ impl Store {
+             tx.attributes.iter().map(|a| (a.kind.clone(), a.name.as_str(), borrowed(&a.data_type))),
+         );
+         for r in &tx.inc_relations {
+-            push_relation(&mut self.incoming, r);
++            push_relation(&mut self.incoming, &mut self.texts, r);
+         }
+         self.incoming.end_row();
+         for r in &tx.out_relations {
+-            push_relation(&mut self.outgoing, r);
++            push_relation(&mut self.outgoing, &mut self.texts, r);
+         }
+         self.outgoing.end_row();
+     }
+@@ -276,9 +342,9 @@ impl Store {
+         for list in relations {
+             for rel in *list {
+                 if rel.source_tx_id == tx_id {
+-                    push_relation(&mut self.outgoing, rel);
++                    push_relation(&mut self.outgoing, &mut self.texts, rel);
+                 } else if rel.sink_tx_id == tx_id {
+-                    push_relation(&mut self.incoming, rel);
++                    push_relation(&mut self.incoming, &mut self.texts, rel);
+                 }
+             }
+         }
+@@ -291,7 +357,7 @@ impl Store {
+     pub(crate) fn connect(&mut self, relations: &[TxRelation]) {
+         let pending = std::mem::take(&mut self.pending);
+         for (i, known) in pending.into_iter().enumerate() {
+-            let tx_id = self.records[i].event.tx_id;
++            let tx_id = self.records[i].tx_id;
+             self.attach(tx_id, &[&relations[..known as usize], relations]);
+         }
+     }
+@@ -307,8 +373,14 @@ impl Store {
+         self.records.len()
+     }
+ 
+-    pub(crate) fn event(&self, i: usize) -> &Event {
+-        &self.records[i].event
++    pub(crate) fn event(&self, i: usize) -> Event {
++        let r = &self.records[i];
++        Event {
++            tx_id: r.tx_id,
++            gen_id: r.gen_id,
++            start_time: r.start.into(),
++            end_time: r.end.into(),
++        }
+     }
+ 
+     pub(crate) fn tx(&self, i: usize) -> Option<TxRef<'_>> {
+@@ -320,7 +392,7 @@ impl Store {
+     }
+ 
+     pub(crate) fn binary_search_by_end_time(&self, time: &BigUint) -> Result<usize, usize> {
+-        self.records.binary_search_by_key(time, |r| r.event.end_time.clone())
++        self.records.binary_search_by_key(time, |r| BigUint::from(r.end))
+     }
+ }
+ 
+@@ -335,8 +407,8 @@ impl FromIterator<Transaction> for Store {
+     }
+ }
+ 
+-fn push_relation(column: &mut Column<RelRec>, r: &TxRelation) {
+-    let name = column.push_text(&r.name);
++fn push_relation(column: &mut Column<RelRec>, texts: &mut Texts, r: &TxRelation) {
++    let name = texts.intern(&r.name);
+     column.push_item(RelRec {
+         name,
+         source_tx_id: r.source_tx_id,
+@@ -346,10 +418,13 @@ fn push_relation(column: &mut Column<RelRec>, r: &TxRelation) {
+     });
+ }
+ 
+-fn relations(column: &Column<RelRec>, i: usize) -> impl ExactSizeIterator<Item = TxRelation> + '_ {
+-    let (row, list) = column.get(i);
+-    row.iter().map(move |r| TxRelation {
+-        name: text(list, r.name).into(),
++fn relations<'a>(
++    column: &'a Column<RelRec>,
++    texts: &'a Texts,
++    i: usize,
++) -> impl ExactSizeIterator<Item = TxRelation> + 'a {
++    column.get(i).iter().map(move |r| TxRelation {
++        name: texts.get(r.name).into(),
+         source_tx_id: r.source_tx_id,
+         sink_tx_id: r.sink_tx_id,
+         source_stream_id: r.source_stream_id,
+@@ -366,19 +441,19 @@ pub struct TxRef<'a> {
+ 
+ impl<'a> TxRef<'a> {
+     pub fn get_tx_id(&self) -> TransactionId {
+-        self.store.event(self.i).tx_id
++        self.store.records[self.i].tx_id
+     }
+ 
+     pub fn get_gen_id(&self) -> GeneratorId {
+-        self.store.event(self.i).gen_id
++        self.store.records[self.i].gen_id
+     }
+ 
+     pub fn get_start_time(&self) -> BigUint {
+-        self.store.event(self.i).start_time.clone()
++        self.store.records[self.i].start.into()
+     }
+ 
+     pub fn get_end_time(&self) -> BigUint {
+-        self.store.event(self.i).end_time.clone()
++        self.store.records[self.i].end.into()
+     }
+ 
+     pub fn row(&self) -> usize {
+@@ -386,21 +461,21 @@ impl<'a> TxRef<'a> {
+     }
+ 
+     pub fn attributes(&self) -> impl ExactSizeIterator<Item = AttrRef<'a>> + 'a {
+-        let (row, list) = self.store.attributes.get(self.i);
+-        row.iter().map(move |rec| AttrRef { rec, list })
++        let texts = &self.store.texts;
++        self.store.attributes.get(self.i).iter().map(move |rec| AttrRef { rec, texts })
+     }
+ 
+     pub fn inc_relations(&self) -> impl ExactSizeIterator<Item = TxRelation> + 'a {
+-        relations(&self.store.incoming, self.i)
++        relations(&self.store.incoming, &self.store.texts, self.i)
+     }
+ 
+     pub fn out_relations(&self) -> impl ExactSizeIterator<Item = TxRelation> + 'a {
+-        relations(&self.store.outgoing, self.i)
++        relations(&self.store.outgoing, &self.store.texts, self.i)
+     }
+ 
+     pub fn to_transaction(&self) -> Transaction {
+         Transaction {
+-            event: self.store.event(self.i).clone(),
++            event: self.store.event(self.i),
+             attributes: self.attributes().map(|a| a.to_attribute()).collect(),
+             inc_relations: self.inc_relations().collect(),
+             out_relations: self.out_relations().collect(),
+@@ -419,21 +494,20 @@ impl fmt::Debug for TxRef<'_> {
+ #[derive(Clone, Copy)]
+ pub struct AttrRef<'a> {
+     rec: &'a AttrRec,
+-    list: Option<&'a TextList>,
++    texts: &'a Texts,
+ }
+ 
+ impl<'a> AttrRef<'a> {
+     pub fn name(&self) -> &'a str {
+-        text(self.list, self.rec.name)
++        self.texts.get(self.rec.name)
+     }
+ 
+     pub fn kind(&self) -> AttributeType {
+-        self.rec.kind.clone()
++        self.rec.kind()
+     }
+ 
+     pub fn data_type(&self) -> DataType {
+-        let list = self.list;
+-        self.rec.value.map(|i| text(list, i)).owned()
++        self.rec.value().map(|i| self.texts.get(i)).owned()
+     }
+ 
+     pub fn value(&self) -> String {

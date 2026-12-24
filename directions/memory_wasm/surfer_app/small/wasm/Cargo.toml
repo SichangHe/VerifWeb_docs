@@ -1,0 +1,9 @@
+[package]
+name = "wm"
+version = "0.0.0"
+edition = "2021"
+[lib]
+crate-type = ["cdylib"]
+[dependencies]
+parser = { package = "ftr_parser", path = "../parser" }
+[workspace]

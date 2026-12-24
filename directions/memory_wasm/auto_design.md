@@ -59,6 +59,8 @@ At a module boundary of the app that stays unchanged, the new code returns what 
 - 2 apps done by hand ([logo catalog](shrink_try.md), [spreadsheet](sheet_app_small/README.md)). We wrote both UIs, and the spreadsheet's rules on callers were partly only read ([PROOF.md](sheet_app_small/PROOF.md)). So neither meets the bar above yet.
 
 - Third app, by others: [Surfer's transaction viewer](surfer_app/README.md). As it is, smaller storage lowers its peak memory by **nothing**: one debug log line that prints the whole downloaded file sets the peak. With that line fixed, storage could save at most 41% of the peak the app controls. No user reports files as large as our test file.
+- **Containers on Surfer** ([result](surfer_app/small/README.md), tested, not proven), with the log line fixed: the frozen containers save 15% of the peak the app controls, below the 20% bar. Storage written just for Surfer raises that to 34%. So both stop conditions above came true on the first outside app.
+- **Recommendation (Dec 24): stop building this for now.** It would be worth another look for a widely used app whose own data fills most of its memory.
 - Lesson: before any proof, build a version that stores nothing and measure the peak. It took hours and showed the most any storage change can save.
 - Old and new cell store of the spreadsheet differ in small ways ([equiv_test](equiv_test/STATEMENT.md)); random tests had missed this. Both are now proven against one statement. **The first test passed, but not by its own rule:** the original had to be edited beyond the list fixed in advance, and those edits are only tested ([result](equiv_test/README.md)).
 
