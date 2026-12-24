@@ -27,6 +27,9 @@ Verus checks proofs, but the agent could still prove a statement that says too l
 - **Panics and endless loops:** the new code must not add any. If the original can panic or hang on an input, that case is either modelled or reported as not covered, never silently excluded.
 - **Indirect ways to see the data:** clean-up order (`Drop`), derived traits (`Eq`, `Hash`, `Ord`, `Debug`, `Clone`, serde), addresses, and `size_of` in outside code. The tool must find these from resolved types, not by text search, and reject what it cannot cover.
 
+- **Limits of Verus itself** (its feature list, checked by dirs_memory): hand-written `Drop` and `Debug` are not supported, iterators only partly. So these are trusted, tested or left out, and the report must say which.
+- **What is claimed then:** the same behavior, except for a short printed list of observations and inputs that a person accepts.
+
 None of this is built yet.
 
 ## Why not one of the two alone

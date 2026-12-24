@@ -49,7 +49,7 @@
 | Drop order, memory use, speed, capacity | not covered |
 
 ## Real differences, OLD vs NEW
-All five were reproduced by running both versions (debug build). Calls start from `new()`. B = `BooleanCell{v:true,s:0}`, N = `NumberCell{v:1.0,s:0}`.
+All five were reproduced by the agent that wrote this, by running both versions (debug build). A second agent repeated 1, 2 and 4 with its own program; it did not repeat 3 and 5. Calls start from `new()`. B = `BooleanCell{v:true,s:0}`, N = `NumberCell{v:1.0,s:0}`.
 1. **A cell beyond column 16384 survives.** `set_cell(1,20000,B); displace_columns(30000,1); cell(1,20000)`. OLD: `None`, `rows()=[]`. NEW: `Some(B)`, `rows()=[1]`. Cause: NEW's packed "wholly left" shortcut skips the drop of far columns.
 2. **`numbers_in_row_between` differs.** `set_cell(1,1,N); set_cell(1,2,B); displace_columns(3,-1); numbers_in_row_between(1,1,1)`. OLD: `None`. NEW: `Some([1.0])`. Cause: NEW rebuilds a packed row with `from_cells`. The engine's one caller (`model.rs`) should compute the same either way (read, not tested).
 3. **New debug panic.** `set_cell(1,i32::MAX,B); displace_columns(1,-1)`. OLD: fine, row dropped. NEW debug: overflow at `first + len - 1`. NEW release should wrap back to the right answer (not run).
