@@ -14,8 +14,14 @@ verus! {
 #[verifier::external_body] pub struct Age {}
 
 impl Age {
+    /// The age limit of this lock is over.
+    pub uninterp spec fn over(&self) -> bool;
+
     /// `self.0.age_timeout.checked_sub(self.0.lock_start.elapsed())`
-    #[verifier::external_body] pub fn left(&self) -> Option<Duration> { unimplemented!() }
+    #[verifier::external_body]
+    pub fn left(&self) -> (r: Option<Duration>)
+        ensures r is None ==> self.over(),
+    { unimplemented!() }
     #[verifier::external_body] pub fn new(age_timeout: Duration) -> Age { unimplemented!() }
     #[verifier::external_body] pub fn expired(&self) -> bool { unimplemented!() }
 }
@@ -43,6 +49,9 @@ impl Semaphore {
     /// The gate that this semaphore is.
     pub uninterp spec fn gate(&self) -> InstanceId;
 
+    /// A wait at this semaphore ran out of time.
+    pub uninterp spec fn timed_out(&self) -> bool;
+
     /// There is a permit only if somebody added some.
     #[verifier::external_body]
     pub fn available_permits(&self) -> (r: (usize, Tracked<Option<Gate::open>>))
@@ -57,9 +66,9 @@ impl Semaphore {
     { unimplemented!() }
 
     #[verifier::external_body]
-    pub fn new(n: usize, Ghost(gate): Ghost<InstanceId>) -> (r: Self)
+    pub fn new(n: usize, Tracked(ticket): Tracked<Gate::unmade>) -> (r: Self)
         requires n == 0,
-        ensures r.gate() == gate,
+        ensures r.gate() == ticket.instance_id(),
     { unimplemented!() }
 }
 
@@ -77,15 +86,26 @@ impl Permit {
 
     /// `SemaphorePermit::drop`
     #[verifier::external_body]
-    pub fn give_back(self) -> (o: Tracked<Gate::open>)
-        ensures o@.instance_id() == self.gate(),
+    pub fn give_back(self, Tracked(h): Tracked<&mut Holding>) -> (o: Tracked<Gate::open>)
+        ensures o@.instance_id() == self.gate(), final(h).permits() == old(h).permits() - 1,
     { unimplemented!() }
+}
+
+/// How many permits a request holds. Proof only. Verified code can neither make nor copy one, and
+/// only `timeout_acquire` and `give_back` change it.
+#[verifier::external_body]
+pub tracked struct Holding {}
+
+impl Holding {
+    pub uninterp spec fn permits(&self) -> int;
 }
 
 /// `timeout(duration, sem.acquire()).await`
 #[verifier::external_body]
-pub fn timeout_acquire(d: Duration, sem: &Semaphore) -> (r: Result<Permit, Elapsed>)
-    ensures r matches Ok(p) ==> p.gate() == sem.gate(),
+pub fn timeout_acquire(d: Duration, sem: &Semaphore, Tracked(h): Tracked<&mut Holding>) -> (r: Result<Permit, Elapsed>)
+    ensures
+        r matches Ok(p) ==> p.gate() == sem.gate() && final(h).permits() == old(h).permits() + 1,
+        r is Err ==> sem.timed_out() && final(h).permits() == old(h).permits(),
 { unimplemented!() }
 
 } // verus!

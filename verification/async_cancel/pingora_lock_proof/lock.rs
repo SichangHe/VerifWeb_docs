@@ -79,7 +79,8 @@ impl LockCore {
         (n == 0, open)
     }
 
-    pub fn unlock(&self, reason: LockStatus, Tracked(w): Tracked<&mut Gate::writer>) -> (r: Tracked<Added>)
+    pub fn unlock(&self, reason: LockStatus, Tracked(w): Tracked<&mut Gate::writer>)
+        -> (r: (Tracked<Added>, Tracked<Gate::said>))
         requires
             self.wf(),
             old(w).instance_id() == self.inst@.id(),
@@ -89,20 +90,24 @@ impl LockCore {
             !(reason is WaitTimeout),
         ensures
             final(w).instance_id() == self.inst@.id(),
-            opened(r@, self.inst@.id()),
+            opened(r.0@, self.inst@.id()),
+            said(r.1@, reason, self.inst@.id()),
     {
         let v = reason.into();
+        let tracked s;
         atomic_with_ghost!(&self.lock_status => store(v); ghost g => {
-            self.inst.borrow().store_status(reason, &mut g, w);
+            let tracked (_, Tracked(stored)) = self.inst.borrow().store_status(reason, &mut g, w);
+            s = stored;
         });
         let tracked open = self.inst.borrow().add_permits(w);
-        self.lock.add_permits(10, Tracked(open))
+        (self.lock.add_permits(10, Tracked(open)), Tracked(s))
     }
 
     /// VERUS: `self.0.lock_status.store(LockStatus::AgeTimeout.into(), Ordering::SeqCst)`
     fn store_age_timeout(&self) -> (r: Tracked<Waited>)
-        requires self.wf(),
-        ensures r@.says(WaitOutcome::AgeTimeout, self.inst@.id()),
+        // VERUS: only a reader that has seen the time run out calls it
+        requires self.wf(), self.age.over() || self.lock.timed_out(),
+        ensures r@.says(WaitOutcome::AgeTimeout, *self),
     {
         let v = LockStatus::AgeTimeout.into();
         let tracked told;
@@ -131,20 +136,27 @@ pub open spec fn opened(r: Added, gate: InstanceId) -> bool {
     r.gate() == gate && r.n() == 10
 }
 
+/// The writer of this gate stored `reason`.
+pub open spec fn said(s: Gate::said, reason: LockStatus, gate: InstanceId) -> bool {
+    s.instance_id() == gate && s.value() == reason
+}
+
 pub open spec fn is_open(o: Option<Gate::open>, gate: InstanceId) -> bool {
     o matches Some(t) && t.instance_id() == gate
 }
 
-/// What a reader knows after its wait: the status is not `Waiting`, and maybe that the gate is open.
+/// What a reader knows after its wait: the status is not `Waiting`, and either the gate is open or the
+/// time ran out.
 pub tracked struct Waited {
     pub told: Gate::told,
     pub open: Option<Gate::open>,
 }
 
 impl Waited {
-    pub open spec fn says(&self, r: WaitOutcome, gate: InstanceId) -> bool {
-        &&& self.told.instance_id() == gate
-        &&& r is Released ==> is_open(self.open, gate)
+    pub open spec fn says(&self, r: WaitOutcome, core: LockCore) -> bool {
+        &&& self.told.instance_id() == core.inst@.id()
+        &&& r is Released ==> is_open(self.open, core.inst@.id())
+        &&& r is AgeTimeout ==> core.age.over() || core.lock.timed_out()
     }
 }
 
@@ -156,6 +168,7 @@ pub struct WritePermit {
     // VERUS: what the writer has done, and the proof that it added the permits
     pub w: Tracked<Gate::writer>,
     pub added: Tracked<Option<Added>>,
+    pub stored: Tracked<Option<Gate::said>>,
 }
 
 impl WritePermit {
@@ -164,53 +177,71 @@ impl WritePermit {
     pub open spec fn wf(&self) -> bool {
         &&& self.lock.wf()
         &&& self.w@.instance_id() == self.gate()
-        &&& if self.finished { self.added@ matches Some(r) && opened(r, self.gate()) } else { self.w@.value() is Fetching }
+        &&& if self.finished {
+            &&& self.added@ matches Some(r) && opened(r, self.gate())
+            &&& self.stored@ matches Some(s) && s.instance_id() == self.gate()
+        } else {
+            self.w@.value() is Fetching
+        }
     }
 
     /// VERUS: without the `LockStub`, which is another `Arc` of the same `LockCore`
     pub fn new(timeout: Duration) -> (r: WritePermit)
         ensures r.wf(), !r.finished,
     {
-        let tracked (Tracked(inst), Tracked(status), Tracked(w), _, _) = Gate::Instance::initialize();
-        let ghost gate = inst.id();
+        let tracked (Tracked(inst), Tracked(status), Tracked(w), _, _, _, Tracked(unmade)) = Gate::Instance::initialize();
+        let tracked ticket = unmade.tracked_unwrap();
         let inst = Tracked(inst);
         let v = LockStatus::Waiting.into();
         let lock = Arc::new(LockCore {
-            lock: Semaphore::new(0, Ghost(gate)),
+            lock: Semaphore::new(0, Tracked(ticket)),
             age: Age::new(timeout),
             lock_status: AtomicU8::new(Ghost(inst), v, Tracked(status)),
             inst,
         });
-        WritePermit { lock, finished: false, w: Tracked(w), added: Tracked(None) }
+        WritePermit { lock, finished: false, w: Tracked(w), added: Tracked(None), stored: Tracked(None) }
     }
 
     pub fn unlock(&mut self, reason: LockStatus)
         requires old(self).wf(), !old(self).finished, !(reason is Waiting), !(reason is WaitTimeout),
-        ensures final(self).wf(), final(self).finished, final(self).gate() == old(self).gate(),
+        ensures
+            final(self).wf(), final(self).finished, final(self).gate() == old(self).gate(),
+            said(final(self).stored@->0, reason, old(self).gate()),
     {
         self.finished = true;
-        let Tracked(added) = self.lock.unlock(reason, Tracked(self.w.borrow_mut()));
-        proof { *self.added.borrow_mut() = Some(added); }
+        let (Tracked(added), Tracked(stored)) = self.lock.unlock(reason, Tracked(self.w.borrow_mut()));
+        proof {
+            *self.added.borrow_mut() = Some(added);
+            *self.stored.borrow_mut() = Some(stored);
+        }
     }
 
     /// VERUS: `Drop::drop`, which Rust runs by itself. Whatever happened before, the gate is open after it.
-    pub fn drop(mut self) -> (r: Tracked<Added>)
+    pub fn drop(mut self) -> (r: (Tracked<Added>, Tracked<Gate::said>))
         requires self.wf(),
-        ensures opened(r@, self.gate()),
+        ensures
+            opened(r.0@, self.gate()),
+            r.1@.instance_id() == self.gate(),
+            r.1@.value() == if self.finished { self.stored@->0.value() } else { LockStatus::Dangling },
     {
         if !self.finished {
             // VERUS: `debug_assert!(false, ..)`, which release builds leave out
             self.unlock(LockStatus::Dangling);
         }
-        Tracked(self.added.get().tracked_unwrap())
+        (Tracked(self.added.get().tracked_unwrap()), Tracked(self.stored.get().tracked_unwrap()))
     }
 }
 
 impl CacheLock {
-    /// However `release` goes, the gate is open after it, whatever others did to the table.
-    pub fn release(&self, key: &CacheKey, mut permit: WritePermit, reason: LockStatus) -> (r: Tracked<Added>)
+    /// However `release` goes, the gate is open after it, whatever others did to the table. The writer
+    /// stored `reason`, unless the lock was too old or the entry was gone.
+    pub fn release(&self, key: &CacheKey, mut permit: WritePermit, reason: LockStatus)
+        -> (r: (Tracked<Added>, Tracked<Gate::said>))
         requires permit.wf(), !permit.finished, !(reason is Waiting), !(reason is WaitTimeout),
-        ensures opened(r@, permit.gate()),
+        ensures
+            opened(r.0@, permit.gate()),
+            r.1@.instance_id() == permit.gate(),
+            r.1@.value() == reason || r.1@.value() is AgeTimeout || r.1@.value() is Dangling,
     {
         let key = key.combined();
         if let LockStatus::AgeTimeout = permit.lock.lock_status(Tracked(None)) {
@@ -233,9 +264,9 @@ impl ReadLock {
     pub open spec fn gate(&self) -> InstanceId { self.0.inst@.id() }
 
     /// VERUS: `wait_inner(None)`, for a request that names no fills. Each `.await` is a plain call.
-    pub fn wait_inner(&self) -> (r: (WaitOutcome, Tracked<Waited>))
+    pub fn wait_inner(&self, Tracked(h): Tracked<&mut Holding>) -> (r: (WaitOutcome, Tracked<Waited>))
         requires self.0.wf(),
-        ensures r.1@.says(r.0, self.gate()),
+        ensures r.1@.says(r.0, *self.0), final(h).permits() == old(h).permits(),
     {
         let (locked, Tracked(open)) = self.0.locked();
         if !locked {
@@ -247,18 +278,19 @@ impl ReadLock {
         let Some(duration) = self.0.age.left() else {
             return (WaitOutcome::AgeTimeout, self.0.store_age_timeout());
         };
-        Self::writer_done(&self.0, duration)
+        Self::writer_done(&self.0, duration, Tracked(h))
     }
 
-    fn writer_done(core: &LockCore, duration: Duration) -> (r: (WaitOutcome, Tracked<Waited>))
+    fn writer_done(core: &LockCore, duration: Duration, Tracked(h): Tracked<&mut Holding>)
+        -> (r: (WaitOutcome, Tracked<Waited>))
         requires core.wf(),
-        ensures r.1@.says(r.0, core.inst@.id()),
+        ensures r.1@.says(r.0, *core), final(h).permits() == old(h).permits(),
     {
         // VERUS: `timeout(duration, core.lock.acquire()).await`; `Ok(Err(_))` means a closed semaphore,
         // and nobody closes this one
-        match timeout_acquire(duration, &core.lock) {
+        match timeout_acquire(duration, &core.lock, Tracked(h)) {
             Ok(permit) => {
-                let Tracked(o) = permit.give_back();
+                let Tracked(o) = permit.give_back(Tracked(h));
                 let tracked told = core.inst.borrow().open_means_told(&o);
                 (WaitOutcome::Released, Tracked(Waited { told, open: Some(o) }))
             }
@@ -280,12 +312,17 @@ impl ReadLock {
 
     /// The part of `HttpCache::cache_lock_wait` after the wait. The original says of the status
     /// "a released lock cannot still be Waiting"; here it is proven.
-    pub fn wait_result(&self) -> (r: LockStatus)
+    // VERUS: also returns, as proof only, how the wait ended
+    pub fn wait_result(&self, Tracked(h): Tracked<&mut Holding>) -> (r: (LockStatus, Ghost<WaitOutcome>, Tracked<Waited>))
         requires self.0.wf(),
-        ensures !(r is Waiting),
+        ensures
+            !(r.0 is Waiting),
+            r.2@.says(r.1@, *self.0),
+            final(h).permits() == old(h).permits(),
     {
-        let (_, Tracked(waited)) = self.wait_inner();
-        self.lock_status(Tracked(Some(&waited.told)))
+        let (outcome, Tracked(waited)) = self.wait_inner(Tracked(h));
+        let status = self.lock_status(Tracked(Some(&waited.told)));
+        (status, Ghost(outcome), Tracked(waited))
     }
 }
 

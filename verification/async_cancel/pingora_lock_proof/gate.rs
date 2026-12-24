@@ -30,6 +30,10 @@ tokenized_state_machine!{
             #[sharding(persistent_option)] pub told: Option<()>,
             /// The writer adds the permits, or has done so.
             #[sharding(persistent_option)] pub open: Option<()>,
+            /// What the writer stored, now and for ever; readers may overwrite the status later.
+            #[sharding(persistent_option)] pub said: Option<LockStatus>,
+            /// The ticket for this gate's one semaphore, which `Semaphore::new` uses up.
+            #[sharding(option)] pub unmade: Option<()>,
         }
 
         init!{
@@ -38,6 +42,8 @@ tokenized_state_machine!{
                 init writer = Writer::Fetching;
                 init told = None;
                 init open = None;
+                init said = None;
+                init unmade = Some(());
             }
         }
 
@@ -49,6 +55,7 @@ tokenized_state_machine!{
                 update status = reason;
                 update writer = Writer::StatusStored;
                 add told (union)= Some(());
+                add said (union)= Some(reason);
             }
         }
 
@@ -81,6 +88,7 @@ tokenized_state_machine!{
             &&& self.told is Some <==> !(self.status is Waiting)
             &&& !(self.writer is Fetching) ==> self.told is Some
             &&& self.open is Some <==> self.writer is Ended
+            &&& self.writer is Fetching ==> self.said is None
         }
 
         /// Whoever gets a permit has a status to read.
