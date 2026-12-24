@@ -3,7 +3,7 @@
 
 🧑 Goal: "Make servo use single processes. To. Serve multiple browser tabs. And, formally verify that all the crucial parts are correctly isolated."
 
-Status: memory measured; compatibility runs in progress. The plan below (from "Questions" on) was committed before any result; changes to it are under "Deviations".
+Status: done, except load times and sandboxed multi-process. The plan below (from "Questions" on) was committed before any result; changes to it are under "Deviations".
 
 ## Results: memory
 Total memory of all Servo processes (PSS + swap) in MB: median (minimum-maximum) of 5 runs; +/- is against stock with one process.
@@ -56,6 +56,48 @@ One process for all tabs saves roughly a third of Servo's memory at 20 separate 
 - background tabs were loaded once and then left alone; no long browsing sessions
 - other jobs ran on the machine (load 2 to 35); PSS does not depend on it, but caches filled by timing could
 
+## Results: compatibility
+[F] unless marked. 918 web platform test pages (5520 subtests), stock against ours, both in one process.
+- 19 pages gave a different result somewhere; rerun 5 times per configuration: 18 stable changes, 1 flaky (`window-open-multi-global.html`, never passes)
+
+| stable changes, pages | split off | split on |
+|---|---|---|
+| better than stock | 5 | 5 |
+| passed in stock, fails or hangs with ours | **4** | **11** (the same 4, and 7 more) |
+| fails in stock, hangs with ours | 2 | 2 |
+
+### Worse even with the split off: new regressions
+All concern sandboxed frames. A small local page reproduces each (`topnav.py`).
+- popup opened empty, then sent to an address by the sandboxed frame that opened it (`w = window.open(); w.location.href = ...`): the popup stays blank
+    - pages: `iframe_sandbox_popups_escaping-3`, `iframe_sandbox_popups_nonescaping-3`
+    - the constellation refuses the navigation (log: "Refused ScriptMsg::LoadUrl")
+    - [I] the message counts as coming from the blank popup, which has no site, but names the opener's address as referrer, so the referrer check fails; `window.open(url)` sends no referrer and works
+- link with `target=_blank rel=opener` in a sandboxed frame whose popups may escape the sandbox: the popup opens, but with an opaque origin, as if still sandboxed
+    - page: `iframe_sandbox_popups_escaping-2`
+    - [I] we add the flags of the document that starts a navigation to those of its target
+- frame inside a sandboxed frame navigates the top page, with permission to: `SecurityError`
+    - page: `sandbox-top-navigation-grandchild-unsandboxed-inherit`
+    - only if the inner frame's address is of the top page's site; for other sites stock throws the same error
+    - [I] stock overlooks the inherited sandbox and keeps such a frame in the event loop of its site; we give it its own, and Servo cannot set `top.location` across event loops
+- fails in stock, hangs with ours: `regression-1399759` (2 variants), sending another site's frame to `about:srcdoc`; refused by the constellation. It should not work, but the page never hears of it
+
+### Worse only with the split on
+- 7 pages in which a sandboxed frame opens a popup: `iframe_sandbox_popups_escaping-1`, `iframe_sandbox_popups_nonescaping-1` and `-2`, `sandbox-inherit-to-blank-document-unsandboxed-frame`, `about-blank-popup-navigated-by-non-opener` (3 variants)
+- one known cause: such popups are blocked and `window.open` returns null (`loop_split.md`)
+
+### Better than stock, split off or on
+- `partitioned-cookies.tentative`: a partitioned cookie is no longer visible under another top-level site
+- `clear-window-name-csp-sandbox`: [I] a document that its server sandboxed moves to a new pipeline, so it no longer keeps the window name
+- `about-blank-iframe-navigated-by-itself` (2 variants): [I] an `about:blank` frame gets the origin of whoever sent it there
+- `document-domain` (web storage): [I] `storage` events go by partition, so they reach a blank frame
+
+### What this means
+With the split off, our changes break three rare patterns, all in sandboxed frames; they look like bugs to fix, not costs of the design. With the split on, sandboxed frames cannot open popups at all, which embedded ads, payment and login frames may need.
+
+### Not covered
+- only the chosen folders: no service workers, IndexedDB, shared workers or fetch tests
+- embedded frames of other sites opening popups are blocked by the split, too; few of these tests exercise that
+- stock multi-process was not run on these tests
 
 ## Questions
 1. How much memory does Servo save with all tabs in one process, against its own multi-process mode?
@@ -153,3 +195,4 @@ Drop load times first, then the 20-tab runs.
 - the check without the `multiprocess` feature was interleaved with the other configurations
 - load times: not measured. Load fell below 8 at times, but other heavy jobs were running whenever checked
 - compatibility runs split into 16 fixed parts, the same for each configuration, as leftover popup windows filled the memory cap in a first attempt; that attempt was discarded before any comparison
+- the last reruns had a 2 GB cap, with no process killed
