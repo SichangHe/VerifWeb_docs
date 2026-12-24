@@ -108,7 +108,7 @@ As before
 
 ## Tests
 After the tester's findings
-- Verus: 184 verified, 0 errors. Weakened variants: 254 of 254 refused, run in parts. After the text check was made stricter: all 17 `ATTR` ones refused, and it lets the unchanged file and the 246 others through to Verus. Verus was not run on those 246 again, as `lib.rs` is the same. `servo-isolation-core`: 20 unit tests, 3 doc tests pass
+- Verus: 184 verified, 0 errors. Weakened variants, all run again with the stricter text check: 263 of 263 refused. The second tester's two programs, exactly as written, were accepted before (184 verified, 0 errors) and are refused now. `servo-isolation-core`: 20 unit tests, 3 doc tests pass
 - only contracts and a comment changed, nothing that Servo runs, so the other tests were not run again
 
 Module `others`, commit c5d60b5c2 on top of baa1874ee
