@@ -16,7 +16,7 @@ Medians of 5 fresh profiles, above an empty page (36 MB, 0.1 s). "used" = after 
 | guardian | 61.8 → 40.9 | 78.6 → 55.0 (−30%) | 2.10 → 1.67 | 412 → 8 | 6.6 → 6.0 |
 | xe (round 2) | 46.9 → 21.0 | 71.1 → 45.8 (−36%) | 1.27 → 0.60 | 698 → 45 | 12.6 → 6.1 |
 | xe (round 1, other traces) | 47.3 → 21.1 | 82.8 → 51.9 (−37%) | 1.42 → 0.61 | 658 → 27 | 10.8 → 7.2 |
-| github (round 3) | 54.6 → 11.4 | 68.6 → 27.2 (−60%) | 1.91 → 0.29 | 1,392 → 47 | 2.6 → 0.9 |
+| github (round 3) | 54.6 → 11.4 | 68.6 → 27.2 (−60%) | 1.91 → 0.29 | 1,392 → 47 | 2.5 → 0.9 |
 
 - icons: most of its script is logo data, which the rewrite loads as a data file.
 - guardian: both versions have about 6,800 page elements and the same pictures and videos.
