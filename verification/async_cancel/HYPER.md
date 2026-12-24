@@ -1,6 +1,8 @@
 # Hyper HTTP/2 cancellation hand-off check
 (authored by agents unless marked 🧑)
 
+Newer and stronger, 2026-12-24: [hyper_cancel_proof](hyper_cancel_proof/README.md) proves the hand-off on a copy of the code, including the mailbox, and proves liveness.
+
 result, 2026-11-18 UTC
 - conditional safety check, buggy vs fixed: Verus proves a hand-reviewed transition system whose facts are extracted from the real compiled MIR; not a refinement proof of Hyper
   - prior work (h2 fuzzing, Lion's assumed peer signal): see [REPORT.md, Claims and prior work](REPORT.md#claims-and-prior-work); we found no prior verification of this Hyper code

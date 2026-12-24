@@ -1,0 +1,41 @@
+// Put into `mod conn` of Hyper's `tests/client.rs`; run
+// `cargo test --features full --test client -- --nocapture late_answer`.
+// Hyper c8161f43 with h2 0.4.21 prints `server got a reset: false`.
+// The answer is there, but the caller gives up without having looked at it.
+#[tokio::test]
+async fn late_answer_then_drop() {
+    let (client_io, server_io, _) = setup_duplex_test_server();
+    let (rst_tx, rst_rx) = oneshot::channel::<bool>();
+    tokio::spawn(async move {
+        let mut builder = h2::server::Builder::new();
+        builder.initial_window_size(0);
+        let mut h2 = builder.handshake::<_, Bytes>(server_io).await.unwrap();
+        let (req, mut respond) = h2.accept().await.unwrap().unwrap();
+        tokio::spawn(async move {
+            let _ = poll_fn(|cx| h2.poll_closed(cx)).await;
+        });
+        let _stream = respond.send_response(Response::new(()), false).unwrap();
+        let mut body = req.into_body();
+        let got_rst = tokio::time::timeout(Duration::from_secs(2), body.data())
+            .await
+            .map_or(false, |frame| matches!(frame, Some(Err(_)) | None));
+        let _ = rst_tx.send(got_rst);
+    });
+    let io = TokioIo::new(client_io);
+    let (mut client, conn) = conn::http2::Builder::new(TokioExecutor)
+        .handshake(io)
+        .await
+        .expect("http handshake");
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+    let req = Request::post("http://localhost/")
+        .body(Full::new(Bytes::from(vec![b'x'; 50])))
+        .unwrap();
+    let mut res = Box::pin(client.send_request(req));
+    let first = poll_fn(|cx| Poll::Ready(std::future::Future::poll(res.as_mut(), cx).is_pending())).await;
+    assert!(first);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    drop(res);
+    println!("server got a reset: {}", rst_rx.await.unwrap());
+}
