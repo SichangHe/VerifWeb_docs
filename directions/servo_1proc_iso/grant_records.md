@@ -69,11 +69,12 @@ Not proved: a theorem about two runs that differ only in what A does, and give B
 
 With the split setting off (the default), one event loop can still hold several partitions of its site. The other theorems hold then, too.
 
-Weakened variants: all 254 are refused as they must be. Verus refuses 246 (159 older ones, 68 `GRANT` ones, 19 `OTHERS` ones), each by a changed line of verified code or, for `spec:` and `theorem:`, by a theorem that no longer holds. The attribute check of the script refuses the 8 `ATTR` ones
+Weakened variants: all 263 are refused as they must be. Verus refuses 246 (159 older ones, 68 `GRANT` ones, 19 `OTHERS` ones), each by a changed line of verified code or, for `spec:` and `theorem:`, by a theorem that no longer holds. The text check of the script refuses the 17 `ATTR` ones
 
 An independent tester changed the code in 11 ways (Dec 24). Verus accepted 3; all are refused now:
 - `add_client` that always refuses: its contract did not say when it must succeed. It does now, and so does that of `GrantLedger::add_namespace`, which had the same gap
 - an endless loop behind `exec_allows_no_decreases_clause`, and other code for cargo behind `cfg(not(verus_keep_ghost))`. Verus alone still accepts these. Later the tester added code that release builds leave out (`cfg(debug_assertions)`). `sanity_core.sh` now refuses every attribute that is not on its list, trusted code, and code outside `verus!`. So a Verus run alone is not enough: run the script, too
+- a second tester hid such code from the first version of the check, with raw strings and nested comments. The core may now have no string, character or block comment except the license, only the macro `seq!`, only listed imports, and nothing after `verus!` but the tests. It is still a check of the text, not a proof
 - known and left: `source` may refuse a message of class `Sourceless` without a reason. The constellation handles that case
 
 ## Still assumed
@@ -107,7 +108,7 @@ As before
 
 ## Tests
 After the tester's findings
-- Verus: 184 verified, 0 errors. Weakened variants: 254 of 254 refused, run in parts. `servo-isolation-core`: 20 unit tests, 3 doc tests pass
+- Verus: 184 verified, 0 errors. Weakened variants: 254 of 254 refused, run in parts. After the text check was made stricter: all 17 `ATTR` ones refused, and it lets the unchanged file and the 246 others through to Verus. Verus was not run on those 246 again, as `lib.rs` is the same. `servo-isolation-core`: 20 unit tests, 3 doc tests pass
 - only contracts and a comment changed, nothing that Servo runs, so the other tests were not run again
 
 Module `others`, commit c5d60b5c2 on top of baa1874ee

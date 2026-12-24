@@ -16,19 +16,39 @@ import os, re, subprocess, sys
 source, dir, name, old, new = sys.argv[1:]
 text = open(source).read()
 def end(verdict, why): print(f"{verdict}: {name} ({why})", flush=True); sys.exit()
+MACROS = {'seq', 'verus'}
+def closes_at_end(code, depth):
+    for i, c in enumerate(code):
+        depth += (c == '{') - (c == '}')
+        if depth == 0: return not code[i + 1:].strip()
+    return False
 def unchecked(text):
-    # without comments and the contents of strings
-    token = r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\\\'])\''
-    code = re.sub(token, lambda m: '""' if m[0][0] in '"\'' else ' ', text, flags=re.S)
+    # The core needs no string, character or block comment except the license. Without them, `//` always starts a
+    # comment, so nothing can hide code from this scan.
+    marker = '\n#[cfg(all(test, not(verus_keep_ghost)))]\nmod tests {\n'
+    core, tests, after = text.partition(marker)
+    if not tests: return 'no tests at the end'
+    core = re.sub(r'\A/\*(?:(?!/\*|\*/).)*\*/', '', core, flags=re.S)
+    code = re.sub(r'//[^\n]*', ' ', core)
+    if bad := re.search(r'"|/\*|\'(?:\\|[^\n]\')', code): return 'string, character or block comment'
+    if re.search(r'\br#*"|\b[bc]r#*"|/\*', after): return 'raw string or block comment in the tests'
+    after = re.sub(r'//[^\n]*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\\\'])\'', ' ', after, flags=re.S)
+    if not closes_at_end(after, 1): return 'code after the tests'
     parts = re.split(r'\nverus! \{\n', code)
     if len(parts) != 2: return 'not one verus! block'
-    head, body = parts
-    inside, tests, after = body.partition('\n#[cfg(all(test, not(verus_keep_ghost)))]\nmod tests {\n')
-    if not tests or not re.search(r'\n\}\s*$', inside) or len(re.findall(r'^\}', inside.rstrip()[-2:], re.M)) != 1: return 'code between verus! and the tests'
-    if re.findall(r'^\S.*', after, re.M) != ['}']: return 'code after the tests'
+    head, inside = parts
+    if not closes_at_end(inside, 1): return 'code between verus! and the tests'
     if re.sub(r'#!?\[[^\]]*\]|\buse [^;]*;|\s', '', head): return 'code before verus!'
-    code = head + '\n' + inside
-    if bad := re.search(r'\b(assume\w*|admit\b|external\w*|unsafe\b|macro_rules|include\w*|debug_assert\w*|cfg\s*!|verus\s*!)', code): return bad[0]
+    uses = {'verus_builtin_macros::verus', 'vstd::laws_eq::obeys_concrete_eq', 'vstd::prelude::*', 'vstd::std_specs::hash::obeys_key_model',
+        'vstd::std_specs::hash::{hash_map_inv, hash_set_inv}', 'std::collections::{HashMap, HashSet}', 'std::hash::Hash',
+        'vstd::std_specs::hash::group_hash_axioms', 'super::*'}
+    for use in re.findall(r'\buse\b\s*([^;]*);', code):
+        if use not in uses: return 'use ' + use
+    for macro in re.findall(r'([\w:]+)\s*!\s*[(\[{]', code):
+        if macro not in MACROS: return 'macro ' + macro
+    for module in re.findall(r'\bmod\b[^{;]*[{;]', code):
+        if module != 'mod others {': return module
+    if bad := re.search(r'\b(assume\w*|admit\b|external\w*|unsafe\b|macro_rules|include\w*|debug_assert\w*|cfg\s*!|extern\b)', code): return bad[0]
     ghost = r'\s*(use vstd::|broadcast use vstd::|pub ghost (struct|enum) |pub mod others \{|impl<[\w, ]*> (SendersView|LedgerView)<)'
     allowed = [r'#!\[allow\(unused_parens\)\]', r'#!?\[trigger\b', r'#\[derive\((Clone|Copy|Debug|Eq|Hash|PartialEq|, )*\)\]',
         r'#\[cfg\(not\(verus_keep_ghost\)\)\]\nuse verus_builtin_macros::verus;', r'#\[cfg\(verus_keep_ghost\)\]' + ghost,
@@ -39,7 +59,7 @@ def unchecked(text):
 if name != 'UNCHANGED':
     if text.count(old) != 1 or old == new: end('BAD VARIANT', f'text found {text.count(old)} times')
     at = text.index(old)
-    if at > text.index('} // verus!'): end('BAD VARIANT', 'not in verified code')
+    if at > text.index('} // verus!') and not name.startswith('ATTR'): end('BAD VARIANT', 'not in verified code')
     code = lambda s: re.sub(r'\s+', ' ', re.sub(r'//.*', '', s))
     changed = text.replace(old, new)
     if code(changed) == code(text): end('BAD VARIANT', 'changes only comments')
@@ -545,6 +565,41 @@ run "ATTR other result in release builds" "        let mut source = source;" "  
         let mut source = source;"
 run "ATTR check only in debug builds" "        let mut source = source;" "        debug_assert!(true);
         let mut source = source;"
+# text that hides code from a careless scan
+run "ATTR hidden by raw strings" "        let mut source = source;" '        let q = r"\";
+        #[cfg(debug_assertions)]
+        { return false; }
+        let r = r"\";
+        let mut source = source;'
+run "ATTR hidden by raw byte strings" "        let mut source = source;" '        let q = br"\";
+        #[cfg(debug_assertions)]
+        { return false; }
+        let r = br"\";
+        let mut source = source;'
+run "ATTR hidden by raw strings with marks" "        let mut source = source;" '        let q = r#"""#;
+        #[cfg(debug_assertions)]
+        { return false; }
+        let r = r#"""#;
+        let mut source = source;'
+run "ATTR hidden by nested comments" "        let mut source = source;" '        /* /* */ " */
+        #[cfg(debug_assertions)]
+        { return false; }
+        /* " */
+        let mut source = source;'
+run "ATTR cfg_select" "        let mut source = source;" '        cfg_select! { debug_assertions => { return false; } _ => {} }
+        let mut source = source;'
+run "ATTR renamed macro" "use std::hash::Hash;" "use std::hash::Hash;
+use core::cfg as seq;"
+run "ATTR code from another file" "pub mod others {" "mod more;
+pub mod others {"
+run "ATTR code after verus" "} // verus!" "} // verus!
+  impl Clone for Hidden { }"
+run "ATTR code after the tests" "        assert!(!admits(10, Claim::Fact(true)));
+    }
+}" "        assert!(!admits(10, Claim::Fact(true)));
+    }
+    } fn hidden() {
+}"
 run "ATTR trusted body" "    pub fn new(split: bool) -> (r: Self)
         ensures r.wf(), r.view() == empty_ledger" "    #[verifier::external_body]
     pub fn new(split: bool) -> (r: Self)

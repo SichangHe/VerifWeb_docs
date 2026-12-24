@@ -33,7 +33,7 @@ Exceptions:
 What this adds for ordinary pages: Servo already kept one origin from reading another's data. New is that a site embedded in two different sites gets separate data in each, so it cannot follow a user across them.
 
 ## Where things are
-The code is on branch `oak-1proc-iso` of the fork `SichangHe/servo--servo`. The access rules are one file, `components/shared/isolation_core/lib.rs`. Servo runs it and Verus checks it: 184 verified, 0 errors. 254 deliberately weakened copies are all refused, 246 by Verus and 8 by the attribute check of `sanity_core.sh`.
+The code is on branch `oak-1proc-iso` of the fork `SichangHe/servo--servo`. The access rules are one file, `components/shared/isolation_core/lib.rs`. Servo runs it and Verus checks it: 184 verified, 0 errors. 263 deliberately weakened copies are all refused, 246 by Verus and 17 by the text check of `sanity_core.sh`.
 
 - `review_fixes.md`: what the first review found, the fixes, and the latest check results
 - `grant_records.md`: the proof about the coordinator's records, and what it assumes
