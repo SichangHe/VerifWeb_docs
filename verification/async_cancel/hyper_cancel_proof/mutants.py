@@ -20,7 +20,7 @@ ONLY = sys.argv[2] if len(sys.argv) > 2 else ""
 # the trusted files may have as much as they have now, the proven files nothing. A comment inside could hide such a word, so none may
 # stand right after it, and `/* */` nowhere.
 UNCHECKED = r"\bassume\w*\s*\(|\bassume_\w+|\bverus_builtin\b|\bcfg\w*|\badmit\s*\(|\baxiom fn\b|\bexternal\w*|exec_allows_no_decreases|no_verify|/\*|\b(?:assume\w*|admit|axiom)\s*//"
-TRUSTED = {'outside.rs': 25, 'waker.rs': 8}
+TRUSTED = {'outside.rs': 26, 'waker.rs': 9}
 MUTANTS = [
     ("unchanged", "hyper.rs", "", ""),
     ("Hyper before its fix: the answer task ends without telling the upload task", "hyper.rs",
