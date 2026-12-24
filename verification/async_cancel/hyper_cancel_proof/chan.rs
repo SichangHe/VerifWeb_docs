@@ -304,13 +304,6 @@ tokenized_state_machine!{
             }
         }
         transition!{
-            rx_close() {
-                require pre.rx is Idle;
-                update complete = true;
-                update closed = true;
-            }
-        }
-        transition!{
             rx_drop() {
                 require let Rx::Idle(l) = pre.rx;
                 update complete = true;
@@ -417,7 +410,6 @@ tokenized_state_machine!{
         #[inductive(rx_lock_data)] fn i21(pre: Self, post: Self) { }
         #[inductive(rx_lock_data_fails)] fn i22(pre: Self, post: Self) { }
         #[inductive(rx_take_data)] fn i23(pre: Self, post: Self) { }
-        #[inductive(rx_close)] fn i24(pre: Self, post: Self) { }
         #[inductive(rx_drop)] fn i25(pre: Self, post: Self) { }
         #[inductive(rx_drop_lock)] fn i26(pre: Self, post: Self) { }
         #[inductive(rx_drop_lock_fails)] fn i27(pre: Self, post: Self) { }

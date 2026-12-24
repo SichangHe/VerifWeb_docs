@@ -18,7 +18,7 @@ TOP = "        // VERUS: `this.cancel_rx.as_mut()"
 ONLY = sys.argv[2] if len(sys.argv) > 2 else ""
 # What switches a check off, or is believed without proof. Verus accepts all of it, so it is counted:
 # the trusted files may have as much as they have now, the proven files nothing.
-UNCHECKED = r"\bassume\s*\(|\bassume_\w+|\badmit\s*\(|\baxiom fn\b|\bexternal\w*|exec_allows_no_decreases|no_verify"
+UNCHECKED = r"\bassume\w*\s*\(|\bassume_\w+|\bverus_builtin\b|\bcfg\w*|\badmit\s*\(|\baxiom fn\b|\bexternal\w*|exec_allows_no_decreases|no_verify"
 TRUSTED = {'outside.rs': 25, 'waker.rs': 8}
 MUTANTS = [
     ("unchanged", "hyper.rs", "", ""),
@@ -98,7 +98,32 @@ MUTANTS = [
      "    #[verifier::exec_allows_no_decreases_clause]\n    fn poll(&mut self, cx: &mut Context<'_>) -> (r: Poll<()>)\n        requires old(self).wf(),\n        ensures\n            old(self).cancel_rx is None"),
     ("an assumption in the proven code", "hyper.rs", TOP, "        proof { assume(false); }\n" + TOP),
     ("a proven function is no longer checked", "hyper.rs", "    pub fn cancel(&mut self)", "    #[verifier::external_body]\n    pub fn cancel(&mut self)"),
+    # ---- second review ----
+    ("the upload task shuts its own mailbox before it looks", "hyper.rs", TOP,
+     "        if let Some(rx) = &mut self.cancel_rx {\n            let inner = &rx.inner;\n"
+     "            vstd::atomic_with_ghost!(&inner.complete => store(true); ghost g => {\n"
+     "                inner.inst.borrow().rx_drop(&mut g, rx.rx.borrow_mut());\n            });\n        }\n" + TOP),
+    ("a finished upload is cancelled", "hyper.rs", "                    done = Some(pipe);\n",
+     "                    pipe.send_reset(Reason::CANCEL);\n                    done = Some(pipe);\n"),
+    ("the upload task resets for another reason first; h2 keeps the first", "hyper.rs",
+     "                self.pipe.send_reset(Reason::CANCEL);\n",
+     "                self.pipe.send_reset(Reason::Other);\n                self.pipe.send_reset(Reason::CANCEL);\n"),
+    ("code outside `verus!` resets the stream when the upload task is dropped", "hyper.rs", "} // verus!\n",
+     "} // verus!\nimpl Drop for PipeMap {\n    fn drop(&mut self) { self.pipe.send_reset(Reason::CANCEL); }\n}\n"),
+    ("an assumption under another name", "hyper.rs", TOP, "        proof { verus_builtin::assume_(false); }\n" + TOP),
 ]
+
+
+def outside_verus(text):
+    """What Verus does not see: everything but comments, `use` and `mod` outside the one `verus!` block."""
+    code = re.sub(r'//[^\n]*|"(?:\\.|[^"\\])*"', "", text)
+    start = code.find("verus! {")
+    end, depth = start + len("verus! {"), 1
+    while start >= 0 and depth and end < len(code):
+        depth += {"{": 1, "}": -1}.get(code[end], 0)
+        end += 1
+    rest = code if start < 0 else code[:start] + code[end:]
+    return re.sub(r"(?m)^\s*(use [^;]*;|mod \w+;|#!\[allow\([\w, ]*\)\])", "", rest).strip()
 
 
 def check(mutant):
@@ -111,9 +136,9 @@ def check(mutant):
                 texts[file] = texts[file].replace(old, new)
         for f, text in texts.items():
             (pathlib.Path(d) / f).write_text(text)
-        found = [f for f, text in texts.items() if len(re.findall(UNCHECKED, text)) != TRUSTED.get(f, 0)]
+        found = [f for f, text in texts.items() if len(re.findall(UNCHECKED, text)) != TRUSTED.get(f, 0) or outside_verus(text)]
         if found:
-            return f"{'rejected':12}{name}\n{'':14}script: more (or less) is trusted or unchecked in {', '.join(found)}"
+            return f"{'rejected':12}{name}\n{'':14}script: something is trusted, unchecked or outside `verus!` in {', '.join(found)}"
         cmd = ["nice", VERUS, "--num-threads", "1", "--crate-type=lib", "lib.rs"]
         out = subprocess.run(cmd, capture_output=True, text=True, cwd=d, timeout=300)
     text = out.stdout + out.stderr

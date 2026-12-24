@@ -49,7 +49,7 @@ impl PipeToSendStream {
 
     #[verifier::external_body]
     pub fn send_reset(&mut self, reason: Reason)
-        ensures final(self).reset() == Some(reason),
+        ensures final(self).reset() == (if old(self).reset() is None { Some(reason) } else { old(self).reset() }),
     { unimplemented!() }
 
     #[verifier::external_body]

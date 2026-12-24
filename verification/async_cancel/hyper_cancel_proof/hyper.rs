@@ -212,15 +212,16 @@ pub open spec fn answer_turn(pre: SendWhen, r: Poll<()>, post: SendWhen, me: int
 /// VERUS: `ClientTask::poll_pipe`, with `ping` and `is_head` inside `rest`
 fn poll_pipe(
     executor: &mut Executor, conn_drop_ref: &ConnDropRef, ping: Recorder, f: FutCtx, cx: &mut Context<'_>,
-) -> (r: (Ghost<InstanceId>, Ghost<Option<PipeToSendStream>>))
+) -> (r: (Ghost<InstanceId>, Option<PipeToSendStream>))
     ensures
         // the 2 tasks share one mailbox
         final(executor).log() == old(executor).log().push(Spawned::Upload(r.0@)).push(Spawned::Answer(r.0@))
         // or there is nothing left to upload, so there is no upload task
         || final(executor).log() == old(executor).log().push(Spawned::Answer(r.0@))
-            && (f.is_connect || f.eos || (r.1@ matches Some(pipe) && pipe.ended())),
+            && (f.is_connect || f.eos || (r.1 matches Some(pipe) && pipe.ended())),
+        r.1 matches Some(pipe) ==> pipe.reset() is None || pipe.failed(),
 {
-    let ghost mut done = None;
+    let mut done: Option<PipeToSendStream> = None;
     let (cancel_tx, cancel_rx) = oneshot::channel::<()>();
     let ghost chan = cancel_tx.chan();
     let FutCtx { is_connect, eos, fut, body_tx, body, cb } = f;
@@ -232,7 +233,7 @@ fn poll_pipe(
             match pipe.poll(cx) {
                 // VERUS: Rust drops the receiver by itself
                 Poll::Ready(_) => {
-                    proof { done = Some(pipe); }
+                    done = Some(pipe);
                     cancel_rx.drop();
                 }
                 Poll::Pending => {
@@ -267,7 +268,7 @@ fn poll_pipe(
         gave_up: Ghost(None),
         delivered: Tracked(None),
     });
-    (Ghost(chan), Ghost(done))
+    (Ghost(chan), done)
 }
 
 } // verus!
