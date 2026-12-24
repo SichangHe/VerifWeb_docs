@@ -3,7 +3,7 @@
 
 🧑 Dec 23: "I think we can give a try to the Java. Right idea with the spare quota. Although I would not put everything into it." (dictated; the JavaScript rewrite idea, see [rewrite_web.md](../rewrite_web.md))
 
-Agents rewrote each site from the code it serves, without looking up its source repository. All rewrites are plain JavaScript; one site also has a Rust version. hn = hn.algolia.com, icons = simpleicons.org, guardian = the front page of theguardian.com/international, xe = the USD/EUR converter page of xe.com, github = the page of the React project on github.com. For the last 3 only that one page is rewritten; links to other pages are compared but not followed.
+Agents rewrote each site from the code it serves, without looking up its source repository. All rewrites are plain JavaScript; one site also has a Rust version. hn = hn.algolia.com, icons = simpleicons.org, guardian = the front page of theguardian.com/international, xe = the USD/EUR converter page of xe.com, github = the page of the React project on github.com. For the last 3 only that one page is rewritten; links to other pages are compared but not followed. These 3 are snapshots: their `build.mjs` makes them from one recorded page and drops unused style rules, so only what the page fetches later is filled in anew.
 
 ## Cost, original → rewrite (measured Dec 23 and 24, Chrome 159 headless)
 
@@ -12,7 +12,7 @@ Medians of 5 fresh profiles, above an empty page (36 MB, 0.1 s). "used" = after 
 | site | memory at load, MB | memory used, MB | download, MB | script, KB | processor time used, s |
 |---|---|---|---|---|---|
 | hn | 9.4 → 0.1 | 28.3 → 13.9 (−51%) | 1.07 → 0.55 | 533 → 16 | 2.1 → 1.6 |
-| icons | 67 → 1 | 79 → 8 (−90%) | 2.39 → 2.11 | 2,363 → 29 | 1.8 → 0.9 |
+| icons | 67 → 1 | 79 → 9 (−89%) | 2.39 → 2.11 | 2,363 → 29 | 1.8 → 0.9 |
 | guardian | 61.8 → 40.9 | 78.6 → 55.0 (−30%) | 2.10 → 1.67 | 412 → 8 | 6.6 → 6.0 |
 | xe (round 2) | 46.9 → 21.0 | 71.1 → 45.8 (−36%) | 1.27 → 0.60 | 698 → 45 | 12.6 → 6.1 |
 | xe (round 1, other traces) | 47.3 → 21.1 | 82.8 → 51.9 (−37%) | 1.42 → 0.61 | 658 → 27 | 10.8 → 7.2 |
@@ -62,7 +62,7 @@ Limits
 - each rewrite lists what it leaves out in its `OMITTED.md`. The largest: icons-js runs the original's code on 4 subpages; icons-rust lacks them.
 - 5 sites, all chosen by us as rewritable (no login). They say nothing about the average site.
 - the original icon site has a race: a key typed right after clearing the search box can bring back the old query. The harness now pauses there.
-- xe-js and github-js contain texts and icons of these companies, so only their `OMITTED.md` is in this repository. hn-js lacks `pages.json` for the same reason.
+- xe-js and github-js contain texts and icons of these companies, so only their `OMITTED.md` is in this repository. hn-js lacks `pages.json` for the same reason. icons-js/svg.js does hold 38 interface icons copied from the site.
 
 ## Commands
 
