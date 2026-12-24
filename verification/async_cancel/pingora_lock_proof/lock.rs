@@ -96,7 +96,7 @@ impl LockCore {
         let v = reason.into();
         let tracked s;
         atomic_with_ghost!(&self.lock_status => store(v); ghost g => {
-            let tracked (_, Tracked(stored)) = self.inst.borrow().store_status(reason, &mut g, w);
+            let tracked (_, Tracked(stored), _) = self.inst.borrow().store_status(reason, &mut g, w);
             s = stored;
         });
         let tracked open = self.inst.borrow().add_permits(w);
@@ -112,28 +112,59 @@ impl LockCore {
         let v = LockStatus::AgeTimeout.into();
         let tracked told;
         atomic_with_ghost!(&self.lock_status => store(v); ghost g => {
-            told = self.inst.borrow().store_age_timeout(&mut g);
+            let tracked (Tracked(t), _) = self.inst.borrow().store_age_timeout(&mut g);
+            told = t;
         });
         Tracked(Waited { told, open: None })
     }
 
-    pub fn lock_status(&self, Tracked(told): Tracked<Option<&Gate::told>>) -> (r: LockStatus)
+    // VERUS: also returns, as proof only, where the status came from
+    pub fn lock_status(&self, Tracked(told): Tracked<Option<&Gate::told>>) -> (r: (LockStatus, Tracked<Heard>))
         requires
             self.wf(),
             told matches Some(t) ==> t.instance_id() == self.inst@.id(),
-        ensures told is Some ==> !(r is Waiting),
+        ensures
+            told is Some ==> !(r.0 is Waiting),
+            !(r.0 is Waiting) ==> r.1@.says(r.0, self.inst@.id()),
     {
-        LockStatus::from(atomic_with_ghost!(&self.lock_status => load(); ghost g => {
+        let tracked mut heard = Heard { said: None, late: None };
+        let ghost mut seen = LockStatus::Waiting;
+        let v = atomic_with_ghost!(&self.lock_status => load(); ghost g => {
+            seen = g.value();
             if let Some(t) = told {
                 self.inst.borrow().told_is_told(&g, t);
             }
-        }))
+            if seen is AgeTimeout {
+                heard.late = Some(self.inst.borrow().read_late(&g));
+            } else if !(seen is Waiting) {
+                heard.said = Some(self.inst.borrow().read_said(seen, &g));
+            }
+        });
+        let r = LockStatus::from(v);
+        assert(r == seen);
+        (r, Tracked(heard))
     }
 }
 
 /// The writer has added 10 permits to the semaphore of this gate.
 pub open spec fn opened(r: Added, gate: InstanceId) -> bool {
     r.gate() == gate && r.n() == 10
+}
+
+/// Why a reader reads this status: the writer stored it, or somebody stored `AgeTimeout`.
+pub tracked struct Heard {
+    pub said: Option<Gate::said>,
+    pub late: Option<Gate::late>,
+}
+
+impl Heard {
+    pub open spec fn says(&self, r: LockStatus, gate: InstanceId) -> bool {
+        if r is AgeTimeout {
+            self.late matches Some(t) && t.instance_id() == gate
+        } else {
+            self.said matches Some(s) && said(s, r, gate)
+        }
+    }
 }
 
 /// The writer of this gate stored `reason`.
@@ -189,7 +220,7 @@ impl WritePermit {
     pub fn new(timeout: Duration) -> (r: WritePermit)
         ensures r.wf(), !r.finished,
     {
-        let tracked (Tracked(inst), Tracked(status), Tracked(w), _, _, _, Tracked(unmade)) = Gate::Instance::initialize();
+        let tracked (Tracked(inst), Tracked(status), Tracked(w), _, _, _, _, Tracked(unmade)) = Gate::Instance::initialize();
         let tracked ticket = unmade.tracked_unwrap();
         let inst = Tracked(inst);
         let v = LockStatus::Waiting.into();
@@ -244,7 +275,7 @@ impl CacheLock {
             r.1@.value() == reason || r.1@.value() is AgeTimeout || r.1@.value() is Dangling,
     {
         let key = key.combined();
-        if let LockStatus::AgeTimeout = permit.lock.lock_status(Tracked(None)) {
+        if let LockStatus::AgeTimeout = permit.lock.lock_status(Tracked(None)).0 {
             permit.unlock(LockStatus::AgeTimeout);
         } else if let Some(_lock) = self.lock_table.remove(&key) {
             permit.unlock(reason);
@@ -298,31 +329,34 @@ impl ReadLock {
         }
     }
 
-    pub fn lock_status(&self, Tracked(told): Tracked<Option<&Gate::told>>) -> (r: LockStatus)
+    pub fn lock_status(&self, Tracked(told): Tracked<Option<&Gate::told>>) -> (r: (LockStatus, Tracked<Heard>))
         requires self.0.wf(), told matches Some(t) ==> t.instance_id() == self.gate(),
-        ensures told is Some ==> !(r is Waiting),
+        ensures told is Some ==> !(r.0 is Waiting) && r.1@.says(r.0, self.gate()),
     {
-        let status = self.0.lock_status(Tracked(told));
+        let (status, heard) = self.0.lock_status(Tracked(told));
         if let LockStatus::Waiting = status {
-            if self.0.age.expired() { LockStatus::AgeTimeout } else { status }
+            if self.0.age.expired() { (LockStatus::AgeTimeout, heard) } else { (status, heard) }
         } else {
-            status
+            (status, heard)
         }
     }
 
     /// The part of `HttpCache::cache_lock_wait` after the wait. The original says of the status
     /// "a released lock cannot still be Waiting"; here it is proven.
-    // VERUS: also returns, as proof only, how the wait ended
-    pub fn wait_result(&self, Tracked(h): Tracked<&mut Holding>) -> (r: (LockStatus, Ghost<WaitOutcome>, Tracked<Waited>))
+    // VERUS: also returns, as proof only, how the wait ended and where the status came from
+    pub fn wait_result(&self, Tracked(h): Tracked<&mut Holding>)
+        -> (r: (LockStatus, Ghost<WaitOutcome>, Tracked<Waited>, Tracked<Heard>))
         requires self.0.wf(),
         ensures
             !(r.0 is Waiting),
             r.2@.says(r.1@, *self.0),
+            // what the writer stored, or `AgeTimeout` if somebody stored that
+            r.3@.says(r.0, self.gate()),
             final(h).permits() == old(h).permits(),
     {
         let (outcome, Tracked(waited)) = self.wait_inner(Tracked(h));
-        let status = self.lock_status(Tracked(Some(&waited.told)));
-        (status, Ghost(outcome), Tracked(waited))
+        let (status, heard) = self.lock_status(Tracked(Some(&waited.told)));
+        (status, Ghost(outcome), Tracked(waited), heard)
     }
 }
 

@@ -13,11 +13,12 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = pathlib.Path(__file__).resolve().parent
 VERUS = sys.argv[1] if len(sys.argv) > 1 else "verus"
 ADD = "        (self.lock.add_permits(10, Tracked(open)), Tracked(s))\n"
+DONE = "        (status, Ghost(outcome), Tracked(waited), heard)\n"
 SLEEP = "        match timeout_acquire(duration, &core.lock, Tracked(h)) {\n"
 ONLY = sys.argv[2] if len(sys.argv) > 2 else ""
 # What switches a check off, or is believed without proof. Verus accepts all of it, so it is counted:
 # the trusted files may have as much as they have now, the proven files nothing.
-UNCHECKED = r"\bassume\s*\(|\bassume_\w+|\badmit\s*\(|\baxiom fn\b|\bexternal\w*|exec_allows_no_decreases|no_verify"
+UNCHECKED = r"\bassume\w*\s*\(|\bassume_\w+|\bverus_builtin\b|\bcfg\w*|\badmit\s*\(|\baxiom fn\b|\bexternal\w*|exec_allows_no_decreases|no_verify"
 TRUSTED = {'outside.rs': 19}
 MUTANTS = [
     ("unchanged", "lock.rs", "", ""),
@@ -51,14 +52,14 @@ MUTANTS = [
      "        nobody_is_stopped(run),\n        run(t).readers.dom().contains(r),\n    ensures"),
     # ---- found by review: another semaphore, a waiter that does not wait or keeps the permit, another reason ----
     ("the writer opens a second semaphore of this gate that nobody waits on", "lock.rs", ADD,
-     "        let tracked (_, _, _, _, _, _, Tracked(t2)) = Gate::Instance::initialize();\n"
+     "        let tracked (_, _, _, _, _, _, _, Tracked(t2)) = Gate::Instance::initialize();\n"
      "        let other = Semaphore::new(0, Tracked(t2.tracked_unwrap()));\n        (other.add_permits(10, Tracked(open)), Tracked(s))\n"),
     ("readers sleep on a second semaphore that nobody opens", "lock.rs", SLEEP,
-     "        let tracked (_, _, _, _, _, _, Tracked(t2)) = Gate::Instance::initialize();\n"
+     "        let tracked (_, _, _, _, _, _, _, Tracked(t2)) = Gate::Instance::initialize();\n"
      "        let other = Semaphore::new(0, Tracked(t2.tracked_unwrap()));\n        match timeout_acquire(duration, &other, Tracked(h)) {\n"),
     ("a reader does not wait: its top function says `Done` at once", "lock.rs",
-     "let (outcome, Tracked(waited)) = self.wait_inner(Tracked(h));\n        let status = self.lock_status(Tracked(Some(&waited.told)));",
-     "let outcome = WaitOutcome::AgeTimeout;\n        let Tracked(waited) = self.0.store_age_timeout();\n        let status = LockStatus::Done;"),
+     "let (outcome, Tracked(waited)) = self.wait_inner(Tracked(h));\n        let (status, heard) = self.lock_status(Tracked(Some(&waited.told)));",
+     "let outcome = WaitOutcome::AgeTimeout;\n        let Tracked(waited) = self.0.store_age_timeout();\n        let (status, heard) = (LockStatus::Done, self.lock_status(Tracked(Some(&waited.told))).1);"),
     ("a reader does not wait: it gives up before the time ran out", "lock.rs",
      "        Self::writer_done(&self.0, duration, Tracked(h))\n",
      "        (WaitOutcome::AgeTimeout, self.0.store_age_timeout())\n"),
@@ -70,7 +71,8 @@ MUTANTS = [
      "                    Ok(p) => p,\n                    Err(_) => return (WaitOutcome::AgeTimeout, core.store_age_timeout()),\n                };\n"
      "                let Tracked(o) = second.give_back(Tracked(h));\n"),
     ("the writer waits at its own shut gate before it opens it", "lock.rs", ADD,
-     "        if let Some(d) = self.age.left() {\n            let _ = timeout_acquire(d, &self.lock, Tracked(Tracked::assume_new()));\n        }\n" + ADD),
+     "        if let Some(d) = self.age.left() {\n            let tracked mut mine: Holding = vstd::pervasive::proof_from_false();\n"
+     "            let _ = timeout_acquire(d, &self.lock, Tracked(&mut mine));\n        }\n" + ADD),
     ("the writer spins until the age limit before it opens the gate", "lock.rs", ADD,
      "        while let Some(_) = self.age.left() {}\n" + ADD),
     ("whatever the writer is told, it stores `GiveUp`", "lock.rs",
@@ -84,7 +86,28 @@ MUTANTS = [
      "        proof { assume(false); }\n        let key = key.combined();\n"),
     ("a proven function is no longer checked", "lock.rs", "    fn store_age_timeout",
      "    #[verifier::external_body]\n    fn store_age_timeout"),
+    # ---- second review ----
+    ("a reader says `GiveUp` whatever the writer stored", "lock.rs", DONE,
+     "        (LockStatus::GiveUp, Ghost(outcome), Tracked(waited), heard)\n"),
+    ("a reader says `AgeTimeout` although nobody stored it", "lock.rs", DONE,
+     "        (LockStatus::AgeTimeout, Ghost(outcome), Tracked(waited), heard)\n"),
+    ("an assumption under another name, and `unlock` adds no permits", "lock.rs", "add_permits(10,", "add_permits(0,",
+     ("lock.rs", ADD.replace("(10,", "(0,"), "        proof { verus_builtin::assume_(false); }\n" + ADD.replace("(10,", "(0,"))),
+    ("code outside `verus!` runs when a reader is dropped", "lock.rs", "} // verus!\n",
+     "} // verus!\nimpl Drop for ReadLock {\n    fn drop(&mut self) {}\n}\n"),
 ]
+
+def outside_verus(text):
+    """What Verus does not see: everything but comments, `use` and `mod` outside the one `verus!` block."""
+    code = re.sub(r'//[^\n]*|"(?:\\.|[^"\\])*"', "", text)
+    start = code.find("verus! {")
+    end, depth = start + len("verus! {"), 1
+    while start >= 0 and depth and end < len(code):
+        depth += {"{": 1, "}": -1}.get(code[end], 0)
+        end += 1
+    rest = code if start < 0 else code[:start] + code[end:]
+    return re.sub(r"(?m)^\s*(use [^;]*;|mod \w+;|#!\[allow\([\w, ]*\)\])", "", rest).strip()
+
 
 def check(mutant):
     name, file, old, new, *more = mutant
@@ -96,9 +119,9 @@ def check(mutant):
                 texts[file] = texts[file].replace(old, new)
         for f, text in texts.items():
             (pathlib.Path(d) / f).write_text(text)
-        found = [f for f, text in texts.items() if len(re.findall(UNCHECKED, text)) != TRUSTED.get(f, 0)]
+        found = [f for f, text in texts.items() if len(re.findall(UNCHECKED, text)) != TRUSTED.get(f, 0) or outside_verus(text)]
         if found:
-            return f"{'rejected':12}{name}\n{'':14}script: more (or less) is trusted or unchecked in {', '.join(found)}"
+            return f"{'rejected':12}{name}\n{'':14}script: something is trusted, unchecked or outside `verus!` in {', '.join(found)}"
         cmd = ["nice", VERUS, "--num-threads", "1", "--crate-type=lib", "lib.rs"]
         out = subprocess.run(cmd, capture_output=True, text=True, cwd=d, timeout=300)
     text = out.stdout + out.stderr
