@@ -3,6 +3,8 @@
 
 🧑 Human, Dec 8 (speech transcript): "Build a verified Rust ecosystem. For making web. Apps. Or rather. Doing web development. Which means mostly backend. ... Would it be possible to? Get a formally verified async runtime, formally verified. HTTP server. And so on, and have the developer, easily make a web server. That has the usual. Properties that. A formally verified web server would want to have. Maybe it will be similar to Anvil, but rebuilt using a bunch of packages others can be, be using. And. Greatly. Simplified for the end user."
 
+Libraries under Laravel Rust, with the specification each would need: [laravel_libs](laravel_libs/README.md).
+
 Survey: [prior_work.md](prior_work.md). Quotes in it came through a web-fetch summarizer; the verilith facts below I checked myself from the published crate sources (crates.io `verilith-server` 0.1.0 and `verilith-http` 0.1.0, both published 2026-11-27).
 
 ## Main finding: the protocol layer is already taken

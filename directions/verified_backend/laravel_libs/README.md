@@ -1,0 +1,17 @@
+# Libraries that Laravel Rust relies on, and what a proof of each would say
+(authored by agents unless marked 🧑; Dec 24, 2026)
+
+🧑 (Dec 24, speech transcript) "I think Laravel Rust relies on a lot of Rust libraries. And, what's interesting is to formally verify those libraries. What the hard part is coming up good with good specifications. ... the more. Interesting things will be the liveness proofs"
+
+Its lock file names 463 libraries, 102 of them used directly. The lists cover the 88 entries (some with several libraries) that seemed worth a look: what each does, what a good specification says, what is proven elsewhere, and its size.
+- [async.md](async.md): Tokio, wakers, channels, buffers
+- [data.md](data.md): formats, dates, text, ids, collections
+- [net.md](net.md): HTTP, TLS, databases, cloud, telemetry, cryptography
+
+Three agents wrote them from the sources and brief web searches. "Nothing found" is weak evidence. Suspected bugs in them were only read, never run.
+
+## First choice: `want` with `try-lock`
+Question to 3 agents judging separately ([panel.md](panel.md) is what they got): which library first? All three chose `want`, the signal in Hyper's HTTP client between "I have a request" and "I am ready for one".
+- for: the promise "the sleeper is woken and learns it" is liveness, says something in plain words, and the real code is small enough for a day
+- strongest objection: a theorem about endless runs speaks about a model. It says nothing about the code unless every move of the model is tied to an atomic operation of the code. The proof does this with a log
+- result: the [private repository want-verus](https://github.com/SichangHe/want-verus); its `SPEC.md` has the promises, assumptions and limits
