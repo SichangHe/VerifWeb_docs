@@ -3,6 +3,7 @@
 
 Code: merged into branch `oak-1proc-iso` of the Servo fork.
 Sanity script: `sanity_core.sh` here (`GRANT` variants).
+To run it in parts at the same time, set SHARD. Allow 0.8 GB of memory for each of its JOBS.
 
 ## Question and answer
 - the access rules in `isolation_core` were proved per grant; every theorem assumed that the constellation granted the right partition to the right event loop
@@ -68,7 +69,12 @@ Not proved: a theorem about two runs that differ only in what A does, and give B
 
 With the split setting off (the default), one event loop can still hold several partitions of its site. The other theorems hold then, too.
 
-Weakened variants: all 243 fail as they must (159 older ones, 65 `GRANT` ones, 19 `OTHERS` ones), each by a changed line of verified code or, for `spec:` and `theorem:`, by a theorem that no longer holds
+Weakened variants: all 254 are refused as they must be. Verus refuses 246 (159 older ones, 68 `GRANT` ones, 19 `OTHERS` ones), each by a changed line of verified code or, for `spec:` and `theorem:`, by a theorem that no longer holds. The attribute check of the script refuses the 8 `ATTR` ones
+
+An independent tester changed the code in 11 ways (Dec 24). Verus accepted 3; all are refused now:
+- `add_client` that always refuses: its contract did not say when it must succeed. It does now, and so does that of `GrantLedger::add_namespace`, which had the same gap
+- an endless loop behind `exec_allows_no_decreases_clause`, and other code for cargo behind `cfg(not(verus_keep_ghost))`. Verus alone still accepts these. Later the tester added code that release builds leave out (`cfg(debug_assertions)`). `sanity_core.sh` now refuses every attribute that is not on its list, trusted code, and code outside `verus!`. So a Verus run alone is not enough: run the script, too
+- known and left: `source` may refuse a message of class `Sourceless` without a reason. The constellation handles that case
 
 ## Still assumed
 About the inputs of the ledger
@@ -100,6 +106,10 @@ As before
 - cost: one id of 4 bytes, in a hash set, is kept for every event loop, manager of workers, and scope ever made: one per pipeline with its own channels, and one per `new SharedWorker()`, also if that worker runs already
 
 ## Tests
+After the tester's findings
+- Verus: 184 verified, 0 errors. Weakened variants: 254 of 254 refused, run in parts. `servo-isolation-core`: 20 unit tests, 3 doc tests pass
+- only contracts and a comment changed, nothing that Servo runs, so the other tests were not run again
+
 Module `others`, commit c5d60b5c2 on top of baa1874ee
 - Verus: 184 verified, 0 errors. Weakened variants: 243 of 243 fail. `servo-isolation-core`: 20 unit tests, 3 doc tests pass, built alone from the same file
 - it changes nothing that Servo runs: `lib.rs` before and after, with all macros expanded and comments removed, is the same code. So the other tests were not run again

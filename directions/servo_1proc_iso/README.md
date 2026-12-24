@@ -18,7 +18,7 @@ Words used here:
 | | Statement |
 |---|---|
 | Proved | If the coordinator labels a channel with the right site, the access rule either refuses a request on it or picks the data of that (top-level site, site) only |
-| Proved | The coordinator's records of which channel may use which data are right, given the right site of each document. Closed pages get nothing more |
+| Proved | The coordinator's records of which channel may use which data are right, given the right site of each document. A closed page gets nothing more as long as its script thread is not closed, too; after that, only if its id is not used again, which is assumed |
 | Proved, in a model, with the split setting on | Between two events of a site, nothing that other sites do changes its permissions or stored data, or gets its permission requests refused. Not covered, among others: another site opening, navigating or closing its pages; messages between pages; session storage copied to popups; use of service workers. The full list is in `grant_records.md` |
 | Tested | As long as no script thread is taken over: in 62 page tests, no site got another site's cookies or stored data. They cover cookies, HTTP cache, web storage, IndexedDB, Cache API, iframes, popups, redirects and sandboxed pages |
 | Not proved | that the coordinator works out the right site of a document; that it hands each channel to the right thread; that no other code makes a second set of these records; that a message is turned into the right question for the rule; what the shared threads do after the answer |
@@ -33,7 +33,7 @@ Exceptions:
 What this adds for ordinary pages: Servo already kept one origin from reading another's data. New is that a site embedded in two different sites gets separate data in each, so it cannot follow a user across them.
 
 ## Where things are
-The code is on branch `oak-1proc-iso` of the fork `SichangHe/servo--servo`. The access rules are one file, `components/shared/isolation_core/lib.rs`. Servo runs it and Verus checks it: 184 verified, 0 errors. 243 deliberately weakened copies all fail (`sanity_core.sh`).
+The code is on branch `oak-1proc-iso` of the fork `SichangHe/servo--servo`. The access rules are one file, `components/shared/isolation_core/lib.rs`. Servo runs it and Verus checks it: 184 verified, 0 errors. 254 deliberately weakened copies are all refused, 246 by Verus and 8 by the attribute check of `sanity_core.sh`.
 
 - `review_fixes.md`: what the first review found, the fixes, and the latest check results
 - `grant_records.md`: the proof about the coordinator's records, and what it assumes

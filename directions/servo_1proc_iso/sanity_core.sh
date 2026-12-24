@@ -1,16 +1,41 @@
 #!/bin/bash
 # Each weakened copy of isolation_core/lib.rs must fail Verus.
 # Run from the Servo checkout: VERUS=path/to/verus bash sanity_core.sh [lib.rs] [name filter]
+# SHARD=0/3 runs the first of 3 parts, which can run at the same time.
 # A variant counts only if its text is found exactly once, in verified code and not in a comment, and
 # if the copy still compiles, so that Verus reports an unproved condition and not a mere syntax or type error.
+# Verus accepts some code that proves nothing about the program that cargo builds: attributes that switch checks
+# off or compile other code, and code outside `verus!`. So every copy must first pass `unchecked` below, which
+# allows only the attributes that the file needs. `ATTR` variants must fail there.
 F=${1:-components/shared/isolation_core/lib.rs} ONLY=${2:-}
 export VERUS=${VERUS:-verus} PATH=$HOME/.cargo/bin:$PATH JOBS=${JOBS:-6}
+SHARD=${SHARD:-0/1} K=0
 T=$(mktemp -d); trap 'rm -rf $T' EXIT; N=0
 cat > $T/variant.py <<'P'
 import os, re, subprocess, sys
 source, dir, name, old, new = sys.argv[1:]
 text = open(source).read()
 def end(verdict, why): print(f"{verdict}: {name} ({why})", flush=True); sys.exit()
+def unchecked(text):
+    # without comments and the contents of strings
+    token = r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\\\'])\''
+    code = re.sub(token, lambda m: '""' if m[0][0] in '"\'' else ' ', text, flags=re.S)
+    parts = re.split(r'\nverus! \{\n', code)
+    if len(parts) != 2: return 'not one verus! block'
+    head, body = parts
+    inside, tests, after = body.partition('\n#[cfg(all(test, not(verus_keep_ghost)))]\nmod tests {\n')
+    if not tests or not re.search(r'\n\}\s*$', inside) or len(re.findall(r'^\}', inside.rstrip()[-2:], re.M)) != 1: return 'code between verus! and the tests'
+    if re.findall(r'^\S.*', after, re.M) != ['}']: return 'code after the tests'
+    if re.sub(r'#!?\[[^\]]*\]|\buse [^;]*;|\s', '', head): return 'code before verus!'
+    code = head + '\n' + inside
+    if bad := re.search(r'\b(assume\w*|admit\b|external\w*|unsafe\b|macro_rules|include\w*|debug_assert\w*|cfg\s*!|verus\s*!)', code): return bad[0]
+    ghost = r'\s*(use vstd::|broadcast use vstd::|pub ghost (struct|enum) |pub mod others \{|impl<[\w, ]*> (SendersView|LedgerView)<)'
+    allowed = [r'#!\[allow\(unused_parens\)\]', r'#!?\[trigger\b', r'#\[derive\((Clone|Copy|Debug|Eq|Hash|PartialEq|, )*\)\]',
+        r'#\[cfg\(not\(verus_keep_ghost\)\)\]\nuse verus_builtin_macros::verus;', r'#\[cfg\(verus_keep_ghost\)\]' + ghost,
+        r'#\[cfg_attr\(not\(verus_keep_ghost\), derive\(Clone, Debug(, serde::Deserialize, serde::Serialize)?\)\)\]\npub struct ',
+        r'#\[verifier::prophetic\]\s*pub open spec fn ']
+    for at in re.finditer('#', code):
+        if not any(re.compile(a).match(code, at.start()) for a in allowed): return 'attribute ' + code[at.start():].split('\n')[0]
 if name != 'UNCHANGED':
     if text.count(old) != 1 or old == new: end('BAD VARIANT', f'text found {text.count(old)} times')
     at = text.index(old)
@@ -19,6 +44,8 @@ if name != 'UNCHANGED':
     changed = text.replace(old, new)
     if code(changed) == code(text): end('BAD VARIANT', 'changes only comments')
     text = changed
+if problem := unchecked(text): end('killed' if name.startswith('ATTR') else 'FAILED', 'not allowed: ' + problem)
+if name.startswith('ATTR'): end('SURVIVED', 'only allowed attributes')
 os.mkdir(dir); path = dir + '/lib.rs'; open(path, 'w').write(text)
 run = subprocess.run([os.environ['VERUS'], '--crate-type=lib', path], capture_output=True, text=True, cwd=dir)
 out = run.stdout + run.stderr
@@ -35,6 +62,7 @@ end('killed', f"{result[2]} errors: {', '.join(failing)}")
 P
 run() { # name, text in the core, weaker text
   [[ $1 == *"$ONLY"* ]] || return
+  K=$((K+1)); [[ $1 == UNCHANGED ]] || ((K % ${SHARD#*/} == ${SHARD%/*})) || return
   while [ $(jobs -rp | wc -l) -ge $JOBS ]; do wait -n; done
   N=$((N+1)); python3 $T/variant.py "$F" $T/$N "$@" > $T/$N.out 2>&1 &
 }
@@ -490,6 +518,37 @@ run "GRANT spec: closed pipeline opens again" "        !self.pipelines.contains_
 run "GRANT theorem: closed pipeline whose event loop closes, too" "        forall|i: int| 0 <= i < after.len() ==>
             #[trigger] after[i] != (LedgerStep::CloseSender { sender: ledger_run(split, before).pipelines[p].event_loop }),
 " ""
+# refusing without reason, found by an independent tester
+run "GRANT client of workers always refused" "if self.senders.add_client(workers, pipeline, home.context) { Some(home) } else { None }" "self.senders.add_client(workers, pipeline, home.context);
+        None"
+run "GRANT client of workers never noted" "if self.senders.add_client(workers, pipeline, home.context) { Some(home) } else { None }" "None"
+run "GRANT namespace noted but reported as refused" "        self.senders.add_namespace(sender, namespace)
+" "        self.senders.add_namespace(sender, namespace);
+        false
+"
+# code that Verus does not check, or that cargo does not build
+run "ATTR endless loop" "    pub fn open(&mut self, event_loop: L, pipeline: P, context: (W, B), scope: L, plan: DocumentPlan<P, S>)" "    #[verifier::exec_allows_no_decreases_clause]
+    pub fn open(&mut self, event_loop: L, pipeline: P, context: (W, B), scope: L, plan: DocumentPlan<P, S>)"
+run "ATTR other code for cargo" "        let mut source = source;" "        #[cfg(not(verus_keep_ghost))]
+        { return true; }
+        let mut source = source;"
+run "ATTR other code for Verus" "        let mut source = source;" "        #[cfg(verus_keep_ghost)]
+        { return false; }
+        let mut source = source;"
+run "ATTR line missing in release builds" "        self.used.insert(workers);
+        true" "        #[cfg(debug_assertions)]
+        self.used.insert(workers);
+        true"
+run "ATTR line missing in release builds, by cfg_attr" "        let mut source = source;" "        #[cfg_attr(not(debug_assertions), cfg(any()))]
+        let mut source = source;"
+run "ATTR other result in release builds" "        let mut source = source;" "        if !cfg!(debug_assertions) { return true; }
+        let mut source = source;"
+run "ATTR check only in debug builds" "        let mut source = source;" "        debug_assert!(true);
+        let mut source = source;"
+run "ATTR trusted body" "    pub fn new(split: bool) -> (r: Self)
+        ensures r.wf(), r.view() == empty_ledger" "    #[verifier::external_body]
+    pub fn new(split: bool) -> (r: Self)
+        ensures r.wf(), r.view() == empty_ledger"
 # what others cannot change for one partition (grant_records.md)
 run "OTHERS spec: events of B in between" "0 <= i < r.events.len(), !is_bs(r, i, b),
         ensures same_for_b(r, b, r.states[i], r.states[i + 1]),
