@@ -54,6 +54,7 @@ No step made a new peak: undo and redo peaks stay within 5 of the level after.
   - All patches, seeds 0-3999, 80 steps: 957,621 operations, no difference, no panic. Seeds 0-499 with 1, 1-2, 1-3 and 1-4 applied: 120,000 operations each, no difference.
 - Planted bugs, each caught: old cells read in the wrong order; old value dropped from a packed edit; any cell popped from a packed row; string table growth losing a slot.
   - A fifth one survived and cannot be seen: not skipping old cells that are never asked for. The CSV reader drops rows of another length, so paste never skips.
+- **Missed by this test:** small differences from the original in the cell store, found later by writing down exactly what must be equal ([list](PROOF.md)).
 - **Found in the original engine:** pasting or cutting copied cells iterates a `HashMap`, so two runs can give different workbooks. The test sorts that loop in both engines ([sorted_paste.py](difftest/sorted_paste.py)); the app's patches do not.
 
 ## Which changes matter (judgment from the numbers)

@@ -4,6 +4,13 @@
 Verus 0.2026.12.06 on the engine crate itself, through [patches/6-verus.patch](patches/6-verus.patch). Dec 23.
 The app is built from the same files Verus checks; `verus!` erases specifications and proofs.
 
+**Known differences from the original (found Dec 24, after this proof).** The proof below says that a row acts like a map of cells. It does not say that the new module equals the original, and it does not:
+- a non-number cell beyond column 16384 can survive an insertion or deletion of columns that would have dropped it; the app's own checks should prevent such cells
+- `numbers_in_row_between` can return numbers where the original returns `None`; by reading, its one caller computes the same result either way
+- cells come back as copies instead of references, and debug text differs
+
+The random tests missed all of these. Details, and what must be proven instead: [equiv_test/STATEMENT.md](../equiv_test/STATEMENT.md).
+
 ## Run it
 - `./build.sh OUT`, then in `OUT/ic`: `cargo verus verify -p ironcalc_base` (use the `cargo-verus` beside `verus`).
 - Result: 76 verified, 0 errors (plus vstd's 2368), about 70 s. No `assume`, no `admit`.
