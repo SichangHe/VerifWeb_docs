@@ -9,6 +9,7 @@ import path from "path";
 import { launch, sleep } from "./mem.mjs";
 import { backIfLeft, openSite, settle } from "./replay.mjs";
 import { sites } from "./sites.mjs";
+const hoverMs = sites[process.argv[3]]?.hoverMs ?? 0; // rest of the pointer on a control before the press
 const nSteps = +(process.env.N_STEPS ?? 25), jobs = +(process.env.JOBS ?? 6);
 const dirOf = (site) => path.join(import.meta.dirname, "data", site);
 const rng = (seed) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -27,9 +28,9 @@ export const observe = (page) => page.evaluate(() => {
     for (const t of document.elementsFromPoint(r.x + r.width / 2, r.y + r.height / 2)) { if (el.contains(t) || t.contains(el)) return true; if (paints(t)) return false; }
     return false;
   };
-  /** Text inside an endlessly repeating animation depends on the moment of looking, so it is not compared. */
+  /** Text inside an endlessly repeating animation depends on the moment of looking, so it is not compared; the same for the parts a site moves by its own clock (`clockDriven` in sites.mjs). */
   const looping = window.__seeThrough ? document.getAnimations().filter((a) => a.effect?.getTiming().iterations === Infinity).map((a) => a.effect.target).filter(Boolean) : [];
-  const inLoop = (el) => looping.some((e) => (e.closest("svg") ?? e).contains(el));
+  const inLoop = (el) => (window.__clockDriven && !!el.closest(window.__clockDriven)) || looping.some((e) => (e.closest("svg") ?? e).contains(el));
   const targets = [], texts = [], count = {};
   const isInput = (e) => /^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName);
   for (const el of document.body.querySelectorAll("*")) {
@@ -70,6 +71,7 @@ export const act = async (page, a, state) => {
   if (a.do === "scroll") { await page.mouse.move(640, 600); await page.mouse.wheel({ deltaY: a.dy }); return true; }
   if (a.do === "key") { await page.keyboard.press(a.key); return true; }
   const t = state.targets.find((t) => t.id === a.id); if (!t) return false;
+  await page.mouse.move(t.x, t.y); if (hoverMs) await sleep(hoverMs);
   await page.mouse.click(t.x, t.y);
   if (a.do === "type") {
     if (a.clear) { await page.keyboard.down("Control"); await page.keyboard.press("a"); await page.keyboard.up("Control"); await page.keyboard.press("Backspace"); await sleep(500); }

@@ -51,4 +51,4 @@ The Rust app is the test app for automatic memory shrinking: [shrink_try.md](../
 
 ## Resource use
 
-`monkey.mjs` starts JOBS headless Chromes at once, about 0.3 GB each; `heldout.sh` 10, `memall.sh` 6. Run them, and cargo builds, under a memory cap. Chrome profiles go to the system temp directory (cache capped at 50 MB each) and are deleted on exit. The first trace of a site sends real requests to it; later runs use the recording.
+Checked Dec 24, 2026. Start every browser run through `one.sh`: one Chrome at a time, at most 3 GB and 3 cores, with a time limit; `heldout.sh`, `mutants.sh` and `measure.sh` do so themselves and put a whole batch into one queue turn. Without it `monkey.mjs` starts JOBS Chromes at once, about 0.3 GB each, and `memall.sh` 6: too much for a shared machine. Chrome profiles go to the system temp directory (cache capped at 50 MB each) and are deleted on exit. No disk scans. The first trace of a site sends real requests to it; later runs use the recording.

@@ -17,8 +17,8 @@ export const recording = (site) => {
 /** Fixes the clock's start and the random seed; logs copies, opened links and downloads instead of doing them.
  * With `onePage`, going to an address out of scope is stopped: a clicked link is logged as "open", as if opened in a new tab; when the page's
  * own code goes there it is logged as "leave", and the harness then opens the start page again, see `backIfLeft`. */
-const pageSetup = (origin, { t0 = 1798000000000, onePage, varies, privateKeys }) => {
-  window.__varies = varies && new RegExp(varies, "g"); window.__seeThrough = !!onePage; window.__privateKeys = privateKeys && new RegExp(privateKeys);
+const pageSetup = (origin, { t0 = 1798000000000, onePage, varies, privateKeys, clockDriven }) => {
+  window.__varies = varies && new RegExp(varies, "g"); window.__seeThrough = !!onePage; window.__clockDriven = clockDriven; window.__privateKeys = privateKeys && new RegExp(privateKeys);
   const real0 = performance.timeOrigin, D = Date;
   const now = () => t0 + (D.now() - real0);
   window.Date = class extends D { constructor(...a) { a.length ? super(...a) : super(now()); } static now() { return now(); } };
@@ -62,7 +62,7 @@ export const openSite = async (page, site, version) => {
   const S = sites[site], origin = new URL(S.url).origin, rec = recording(site), own = version === "original" ? null : path.join(here, "rewrites", version);
   const st = { api: [], live: [], errors: new Set(), n_inflight: 0, files: new Map() };
   page.on("pageerror", (e) => st.errors.add(String(e).slice(0, 300)));
-  await page.evaluateOnNewDocument(pageSetup, origin, { t0: S.t0, onePage: S.onePage, varies: S.varies, privateKeys: S.privateKeys });
+  await page.evaluateOnNewDocument(pageSetup, origin, { t0: S.t0, onePage: S.onePage, varies: S.varies, privateKeys: S.privateKeys, clockDriven: S.clockDriven });
   await page.setRequestInterception(true);
   if (!process.env.KEEP_BODIES) await dropBodies(page);
   page.on("request", async (r) => {

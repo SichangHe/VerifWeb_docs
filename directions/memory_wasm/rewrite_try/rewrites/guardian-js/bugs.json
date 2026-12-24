@@ -1,0 +1,38 @@
+[
+ [
+  "Article ages are rounded down instead of to the nearest unit, so an article 2 hours 40 minutes old says '2h ago' instead of '3h ago' (likewise for days).",
+  "app.js",
+  "const s = Math.round(n);",
+  "const s = Math.floor(n);"
+ ],
+ [
+  "Pressing the mouse anywhere outside the open main menu no longer closes it; it stays open.",
+  "app.js",
+  "on(document, \"mousedown\", (e) => { if (box.checked && !root.contains(e.target) && !burger.contains(e.target)) toggle(); });",
+  ""
+ ],
+ [
+  "The edition dropdown in the masthead does not close on Escape.",
+  "app.js",
+  "[[\"click\", outside], [\"keydown\", escape]]",
+  "[[\"click\", outside]]"
+ ],
+ [
+  "In the highlights carousel at the top, the forward arrow stays visible after scrolling to the very end.",
+  "app.js",
+  "x < max ? !next.isConnected",
+  "x <= max ? !next.isConnected"
+ ],
+ [
+  "A video whose sound was switched on keeps its sound on after being scrolled out of view and back, instead of coming back muted.",
+  "app.js",
+  "if (s === \"PAUSED_BY_INTERSECTION_OBSERVER\") muted = true; ",
+  ""
+ ],
+ [
+  "Tabbing with the keyboard through a row of small cards stacked two to a column scrolls the row at the wrong card (it treats each card as its own column).",
+  "app.js",
+  "target = stacked ? Math.ceil((i + 1) / 2) : i + 1;",
+  "target = i + 1;"
+ ]
+]

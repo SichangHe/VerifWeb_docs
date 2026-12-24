@@ -32,7 +32,9 @@ export const sites = {
     api: /xe\.com\/api\//,
     key: (r) => `${r.method()} ${r.url()} ${r.postData() ?? ""}`.trim(),
     words: ["100", "1.5", "250000", "gbp", "yen", "a", "0", "-3", "zzqqxx", "1,234.56"],
-    varies: "(?<=refresh in )\\d+", privateKeys: "^AMP_",
+    varies: "(?<=refresh in )\\d+|(?<=^[+-]?)\\d+(\\.\\d+)?(?=%$)", privateKeys: "^AMP_|^userId$",
+    // the turning globe, the reviews that change every 6 seconds and the countdown to the next refresh; which changes in percent show depends on that refresh too
+    clockDriven: 'svg.tgl, #reviews figure, button[aria-label^="Rates will refresh"], :has(> button[aria-label^="Rates will refresh"])',
   },
   github: {
     url: "https://github.com/react/react", onePage: "^/react/react$", t0: 1798058400000,
@@ -41,5 +43,6 @@ export const sites = {
     key: (r) => `${r.method()} ${r.url()}`,
     words: ["fiber", "readme", "a", "main", "v19", "compiler", "zzqqxx"],
     privateKeys: "^offline_cache_",
+    hoverMs: 800, // as people do; without it the original often misses the press, since it fetches a dialog's code only once the pointer is there
   },
 };
