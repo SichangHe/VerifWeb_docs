@@ -5,6 +5,11 @@
 
 Status: done, except load times and sandboxed multi-process. The plan below (from "Questions" on) was committed before any result; changes to it are under "Deviations".
 
+Which commit each number belongs to
+- memory: ours is `b83728e43`; not measured again since
+- compatibility: ours is `b83728e43`, and `11764c3f4` (branch `oak-1proc-iso-sandbox-fixes`) under "After the fixes"
+- stock is `c15869a26` everywhere
+
 ## Results: memory
 Total memory of all Servo processes (PSS + swap) in MB: median (minimum-maximum) of 5 runs; +/- is against stock with one process.
 
@@ -57,6 +62,8 @@ One process for all tabs saves roughly a third of Servo's memory at 20 separate 
 - other jobs ran on the machine (load 2 to 35); PSS does not depend on it, but caches filled by timing could
 
 ## Results: compatibility
+Ours at `b83728e43`, before the fixes; for the state after them, see "After the fixes" below.
+
 [F] unless marked. 918 web platform test pages (5520 subtests), stock against ours, both in one process.
 - 19 pages gave a different result somewhere; rerun 5 times per configuration: 18 stable changes, 1 flaky (`window-open-multi-global.html`, never passes)
 
@@ -66,7 +73,7 @@ One process for all tabs saves roughly a third of Servo's memory at 20 separate 
 | passed in stock, fails or hangs with ours | **4** | **11** (the same 4, and 7 more) |
 | fails in stock, hangs with ours | 2 | 2 |
 
-### Worse even with the split off: new regressions
+### Worse even with the split off: new regressions, most of them fixed since
 All concern sandboxed frames. A small local page reproduces each (`topnav.py`).
 - popup opened empty, then sent to an address by the sandboxed frame that opened it (`w = window.open(); w.location.href = ...`): the popup stays blank
     - pages: `iframe_sandbox_popups_escaping-3`, `iframe_sandbox_popups_nonescaping-3`
@@ -92,7 +99,42 @@ All concern sandboxed frames. A small local page reproduces each (`topnav.py`).
 - `document-domain` (web storage): [I] `storage` events go by partition, so they reach a blank frame
 
 ### What this means
-With the split off, our changes break three rare patterns, all in sandboxed frames; they look like bugs to fix, not costs of the design. With the split on, sandboxed frames cannot open popups at all, which embedded ads, payment and login frames may need.
+With the split off, our changes broke three rare patterns, all in sandboxed frames. Two were bugs and are fixed; the third is a cost of the design (next section). With the split on, sandboxed frames cannot open popups at all, which embedded ads, payment and login frames may need.
+
+### After the fixes: `11764c3f4`
+Tested as `1d9e37ab1`, the same code before a rebase onto two commits that only add proofs.
+
+[F] unless marked. Same 918 pages and 16 parts, once with the split off and once on; the 19 pages above 5 more times. Compared with the saved stock runs.
+
+| passed in stock, fails or hangs with ours, pages | split off | split on |
+|---|---|---|
+| before, `b83728e43` | 4 | 11 |
+| after, `11764c3f4` | **1** | 11 |
+
+| page, split off | stock | before | after |
+|---|---|---|---|
+| `iframe_sandbox_popups_escaping-3`, `..._nonescaping-3` | pass | hang | **pass** |
+| `iframe_sandbox_popups_escaping-2` | pass | fail | **pass** |
+| `sandbox-top-navigation-grandchild-unsandboxed-inherit` | pass | fail | fail |
+| `regression-1399759`, 2 variants | fail | hang | **pass** |
+| `about-srcdoc-navigation-blocked`, 2 of 3 subtests | fail | fail | **pass** |
+
+- the first four rows: 5 of 5 reruns agree; also for `about-srcdoc-navigation-blocked` with ours after the fixes, but its stock and before values are from one run each
+- no other page got worse, and none newly hangs or crashes, with the split off or on
+- 2 more pages differed in the full runs, but not in all of 5 reruns, so flaky: `008.html`, `cross-origin-top-navigation-with-user-activation-in-parent` (stock fails or hangs in both)
+- fixed: popup opened empty, then navigated (`dbe9502a7`)
+    - the message comes from the script thread for the popup's blank page, but speaks for the document that starts the navigation, named in it as creator
+    - its referrer may now belong to either; the sender must host both, as before, so the referrer or origin of another thread's document is still refused (tested)
+- fixed: link to a popup that may escape the sandbox (`62dd0d59c`)
+    - links and `location` sent the flags of the document that starts the navigation; now those of what is navigated, as the HTML standard says
+    - popups that may not escape get the flags when opened, and stay sandboxed also after a further navigation (tested)
+- fixed: another document sends a frame to `about:srcdoc` (`11764c3f4`): it now gets a blank page with an opaque origin and a load event, instead of nothing
+- left: a frame inside a sandboxed frame navigates the top page. A known cost, not a bug of the event loop choice
+    - by the standard the inner frame inherits the sandbox, so its origin is opaque and it should not share the event loop of the top page's site; stock lets it, only because it overlooks the inherited flags
+    - the missing part is setting `top.location` across event loops, which Servo refuses for every pair of sites, in stock too
+    - sharing the loop again would undo the separation; the right fix is a cross-loop navigation in Servo, with the check for `allow-top-navigation` in the constellation
+- with the split on, the popup pages still hang or fail: the split blocks such popups before any of this matters
+- all 62 page tests in `site_isolation.rs` pass, 4 of them new; `cargo check -p servo` passes
 
 ### Not covered
 - only the chosen folders: no service workers, IndexedDB, shared workers or fetch tests
@@ -196,3 +238,6 @@ Drop load times first, then the 20-tab runs.
 - load times: not measured. Load fell below 8 at times, but other heavy jobs were running whenever checked
 - compatibility runs split into 16 fixed parts, the same for each configuration, as leftover popup windows filled the memory cap in a first attempt; that attempt was discarded before any comparison
 - the last reruns had a 2 GB cap, with no process killed
+- compatibility after the fixes: the 19 pages, and parts 1 to 7 (both settings) and 8 (split off), ran on the machine used before; part 8 (split on), parts 9 to 16 and the reruns of 3 more pages ran on a second lab machine with the same system version, libraries and binary, from part 10 on with 6 browsers at a time instead of 3
+    - stock was not run on the second machine; no page got worse there, so there was nothing to check against it
+    - part of the runs on the first machine swapped at their memory cap (516 MB), which can cause false timeouts; no page newly timed out, so none needed a rerun for that
