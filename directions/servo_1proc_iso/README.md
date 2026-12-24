@@ -20,7 +20,7 @@ Words used here:
 | Proved | If the coordinator labels a channel with the right site, the access rule either refuses a request on it or picks the data of that (top-level site, site) only |
 | Proved | The coordinator's records of which channel may use which data are right, given the right site of each document. Closed pages get nothing more |
 | Proved, in a model, with the split setting on | Between two events of a site, nothing that other sites do changes its permissions or stored data, or gets its permission requests refused. Not covered, among others: another site opening, navigating or closing its pages; messages between pages; session storage copied to popups; use of service workers. The full list is in `grant_records.md` |
-| Tested | As long as no script thread is taken over: in 58 page tests, no site got another site's cookies or stored data. They cover cookies, HTTP cache, web storage, IndexedDB, Cache API, iframes, popups, redirects and sandboxed pages |
+| Tested | As long as no script thread is taken over: in 62 page tests, no site got another site's cookies or stored data. They cover cookies, HTTP cache, web storage, IndexedDB, Cache API, iframes, popups, redirects and sandboxed pages |
 | Not proved | that the coordinator works out the right site of a document; that it hands each channel to the right thread; that no other code makes a second set of these records; that a message is turned into the right question for the rule; what the shared threads do after the answer |
 | Trusted | the JavaScript engine (C++), all unsafe code, the graphics stack |
 | Not covered | timing attacks; Chrome and Firefox use separate processes against those |
@@ -43,7 +43,7 @@ The code is on branch `oak-1proc-iso` of the fork `SichangHe/servo--servo`. The 
 - `loop_split.md`: the setting that gives each thread one (top-level site, site)
 - `toplevel_partition.md`, `net_partition_patch.md`, `webstorage_patch.md`: how data is separated
 - `verified_core.md`: how one file serves both cargo and Verus
-- `measurements.md`: memory of one process against several, and web platform tests against stock Servo. Sandboxed frames have regressions, listed there
+- `measurements.md`: memory of one process against several, and web platform tests against stock Servo. One test page is still worse than in stock Servo, 11 with the split setting on
 - `servo_boundaries.md`: Servo before this work, at commit c15869a
 - `prior_work.md`: related systems. The closest is Quark (Coq, 2012): it proves that tabs do not interfere, but relies on processes
 - `archive/`: superseded models and patches; the code is on the branch. `lifecycle.rs` there has the only proof that compares two whole runs (noninterference), for an abstract model, not for Servo

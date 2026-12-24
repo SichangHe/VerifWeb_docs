@@ -129,7 +129,7 @@ Tested as `1d9e37ab1`, the same code before a rebase onto two commits that only 
     - links and `location` sent the flags of the document that starts the navigation; now those of what is navigated, as the HTML standard says
     - popups that may not escape get the flags when opened, and stay sandboxed also after a further navigation (tested)
 - fixed: another document sends a frame to `about:srcdoc` (`11764c3f4`): it now gets a blank page with an opaque origin and a load event, instead of nothing
-- left: a frame inside a sandboxed frame navigates the top page. A known cost, not a bug of the event loop choice
+- left: a frame inside a sandboxed frame navigates the top page. The choice of event loop is right, but the standard allows this navigation, so it stays a compatibility gap
     - by the standard the inner frame inherits the sandbox, so its origin is opaque and it should not share the event loop of the top page's site; stock lets it, only because it overlooks the inherited flags
     - the missing part is setting `top.location` across event loops, which Servo refuses for every pair of sites, in stock too
     - sharing the loop again would undo the separation; the right fix is a cross-loop navigation in Servo, with the check for `allow-top-navigation` in the constellation

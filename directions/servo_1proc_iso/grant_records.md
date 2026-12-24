@@ -58,6 +58,7 @@ Limits, needed to read these theorems right
 - service workers are first-party: a frame of B's site inside a page of A can register B's service worker, or use one that exists, and act through it on B's first-party partition. Registering counts as an event of B; using one is not in the model
 - copying session storage to a popup is left out. The code copies that of all sites in the tab, so a popup that A opens can write entries of an iframe of B
 - the user or the embedder clearing or setting stored data is not in the model. Scripts cannot send those messages
+- a frame sent to `about:srcdoc` without content is turned into a blank opaque page by `content_of_script_load` in the constellation, before the verified `load_content`. That step is by reading, not proved
 - messages between documents are left out: postMessage, ports, broadcasts, `storage` events
 - an opaque partition cannot be B. So, read in the other direction, nothing is said about what sandboxed documents are protected from
 - stored data is modelled as one table by partition; time, sizes and counts are not in it. Channels cannot be forged
