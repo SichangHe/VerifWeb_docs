@@ -1,0 +1,152 @@
+diff --git a/ftr_parser/src/ftr_parser.rs b/ftr_parser/src/ftr_parser.rs
++index 2fa9ff3..8cc3a88 100644
++--- a/ftr_parser/src/ftr_parser.rs
+++++ b/ftr_parser/src/ftr_parser.rs
++@@ -448,7 +448,7 @@ impl<'a> FtrParser<'a> {
++             }
++ 
++             if let Some(generator) = self.ftr.tx_generators.get_mut(&tx.event.gen_id) {
++-                generator.transactions.push(tx);
+++                let _ = (generator, tx); // ceiling: keep nothing per transaction
++             }
++         }
++         Ok(())
++@@ -507,7 +507,7 @@ impl<'a> FtrParser<'a> {
++                 sink_stream_id: to_stream_id,
++             };
++ 
++-            self.ftr.tx_relations.push(tx_relation);
+++            let _ = tx_relation; // ceiling: keep nothing per relation
++         }
++ 
++         Ok(())
+diff --git a/ftr_parser/src/ftr_parser.rs b/ftr_parser/src/ftr_parser.rs
+index 2fa9ff3..2beeb12 100644
+--- a/ftr_parser/src/ftr_parser.rs
++++ b/ftr_parser/src/ftr_parser.rs
+@@ -356,7 +356,11 @@ impl<'a> FtrParser<'a> {
+             let arr_len = cbd.read_array_length()?;
+ 
+             let mut event = Event::default();
+-            let mut attributes: std::vec::Vec<Attribute> = vec![];
++            let mut attributes: std::vec::Vec<Attribute> = if crate::probe::EXACT.load(std::sync::atomic::Ordering::Relaxed) {
++                Vec::with_capacity((arr_len.max(1) - 1) as usize)
++            } else {
++                vec![]
++            };
+ 
+             for _ in 0..arr_len {
+                 let tag = cbd.read_tag()?;
+diff --git a/ftr_parser/src/lib.rs b/ftr_parser/src/lib.rs
+index e45e301..048c66c 100644
+--- a/ftr_parser/src/lib.rs
++++ b/ftr_parser/src/lib.rs
+@@ -1,3 +1,4 @@
++pub mod probe;
+ mod cbor_decoder;
+ mod ftr_parser;
+ pub mod parse;
+diff --git a/ftr_parser/src/parse.rs b/ftr_parser/src/parse.rs
+index 89ca96b..8e13cc4 100644
+--- a/ftr_parser/src/parse.rs
++++ b/ftr_parser/src/parse.rs
+@@ -23,7 +23,9 @@ pub fn parse_ftr_from_bytes(bytes: Vec<u8>) -> Result<FTR, String> {
+     let mut ftr = FTR::default();
+     let mut ftr_parser = FtrParser::new(&mut ftr);
+     ftr_parser.load(Cursor::new(bytes))?;
++    crate::probe::mark("parsed");
+     ftr_parser::connect_relations_and_transactions(&mut ftr);
++    crate::probe::mark("connected");
+     Ok(ftr)
+ }
+ 
+diff --git a/ftr_parser/src/probe.rs b/ftr_parser/src/probe.rs
+new file mode 100644
+index 0000000..878287f
+--- /dev/null
++++ b/ftr_parser/src/probe.rs
+@@ -0,0 +1,44 @@
++//! Probe build only: heap accounting and switches for one-cause-at-a-time experiments.
++use std::alloc::{GlobalAlloc, Layout, System};
++use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
++
++pub static LIVE: AtomicUsize = AtomicUsize::new(0);
++pub static PEAK: AtomicUsize = AtomicUsize::new(0);
++/// Attribute vectors are allocated at their final length instead of growing 4, 8, 16.
++pub static EXACT: AtomicBool = AtomicBool::new(false);
++pub static MARKS: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
++
++pub struct Counting;
++fn add(n: usize) {
++    PEAK.fetch_max(LIVE.fetch_add(n, Relaxed) + n, Relaxed);
++}
++unsafe impl GlobalAlloc for Counting {
++    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
++        add(l.size());
++        System.alloc(l)
++    }
++    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
++        LIVE.fetch_sub(l.size(), Relaxed);
++        System.dealloc(p, l)
++    }
++    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
++        add(n);
++        LIVE.fetch_sub(l.size(), Relaxed);
++        System.realloc(p, l, n)
++    }
++}
++#[cfg(target_arch = "wasm32")]
++#[global_allocator]
++static A: Counting = Counting;
++
++/// "label: live, peak since the last mark, linear memory" in bytes.
++pub fn mark(label: &str) -> String {
++    #[cfg(target_arch = "wasm32")]
++    let mem = core::arch::wasm32::memory_size(0) * 65536;
++    #[cfg(not(target_arch = "wasm32"))]
++    let mem = 0;
++    let live = LIVE.load(Relaxed);
++    let s = format!("PROBE {label}: live {live} peak {} mem {mem};", PEAK.swap(live, Relaxed));
++    MARKS.lock().unwrap().push_str(&s);
++    s
++}
+diff --git a/surfer/libsurfer/src/lib.rs b/surfer/libsurfer/src/lib.rs
+index 43c76e5..6bec0b8 100644
+--- a/surfer/libsurfer/src/lib.rs
++++ b/surfer/libsurfer/src/lib.rs
+@@ -1443,7 +1443,19 @@ impl SystemState {
+                 self.command_prompt.visible = true;
+             }
+             Message::FileDownloaded(url, bytes, load_options) => {
+-                self.load_from_bytes(WaveSource::Url(url), bytes.to_vec(), load_options);
++                // probe switches, from the page's query string: pregrow=MB, exact, nocopy
++                #[cfg(target_arch = "wasm32")]
++                let q = web_sys::window().unwrap().location().search().unwrap();
++                #[cfg(not(target_arch = "wasm32"))]
++                let q = String::new();
++                tracing::info!("{}", ftr_parser::probe::mark("downloaded"));
++                if let Some(mb) = q.split(['?', '&']).find_map(|p| p.strip_prefix("pregrow=")) {
++                    drop(std::hint::black_box(Vec::<u8>::with_capacity(mb.parse::<usize>().unwrap() << 20)));
++                }
++                ftr_parser::probe::EXACT.store(q.contains("&exact"), std::sync::atomic::Ordering::Relaxed);
++                let bytes = if q.contains("&nocopy") { Vec::from(bytes) } else { bytes.to_vec() };
++                tracing::info!("{}", ftr_parser::probe::mark("copied"));
++                self.load_from_bytes(WaveSource::Url(url), bytes, load_options);
+             }
+             Message::CommandFileDownloaded(_url, bytes) => {
+                 self.add_batch_commands(read_command_bytes(bytes.to_vec()));
+diff --git a/surfer/libsurfer/src/wave_source.rs b/surfer/libsurfer/src/wave_source.rs
+index bee9aa1..77e2515 100644
+--- a/surfer/libsurfer/src/wave_source.rs
++++ b/surfer/libsurfer/src/wave_source.rs
+@@ -576,7 +576,10 @@ impl SystemState {
+     ) {
+         let sender = self.channels.msg_sender.clone();
+ 
++        tracing::info!("{}", ftr_parser::probe::mark("before-parse"));
+         let result = parse::parse_ftr_from_bytes(bytes);
++        ftr_parser::probe::mark("after-parse");
++        tracing::info!("{}", ftr_parser::probe::MARKS.lock().unwrap());
+ 
+         info!("Done with loading ftr file");
+ 

@@ -1,0 +1,16 @@
+diff --git a/surfer/libsurfer/src/lib.rs b/surfer/libsurfer/src/lib.rs
+index 43c76e5..e5505a6 100644
+--- a/surfer/libsurfer/src/lib.rs
++++ b/surfer/libsurfer/src/lib.rs
+@@ -310,7 +310,10 @@ struct CanvasState {
+ impl SystemState {
+     pub fn update(&mut self, message: Message) -> Option<()> {
+         if tracing::enabled!(tracing::Level::TRACE)
+-            && !matches!(message, Message::CommandPromptUpdate { .. })
++            && !matches!(
++                message,
++                Message::CommandPromptUpdate { .. } | Message::FileDownloaded(..)
++            )
+         {
+             tracing::trace!("{message:?}");
+         }

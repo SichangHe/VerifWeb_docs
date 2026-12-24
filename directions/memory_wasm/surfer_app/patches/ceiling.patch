@@ -1,0 +1,22 @@
+diff --git a/ftr_parser/src/ftr_parser.rs b/ftr_parser/src/ftr_parser.rs
+index 2fa9ff3..8cc3a88 100644
+--- a/ftr_parser/src/ftr_parser.rs
++++ b/ftr_parser/src/ftr_parser.rs
+@@ -448,7 +448,7 @@ impl<'a> FtrParser<'a> {
+             }
+ 
+             if let Some(generator) = self.ftr.tx_generators.get_mut(&tx.event.gen_id) {
+-                generator.transactions.push(tx);
++                let _ = (generator, tx); // ceiling: keep nothing per transaction
+             }
+         }
+         Ok(())
+@@ -507,7 +507,7 @@ impl<'a> FtrParser<'a> {
+                 sink_stream_id: to_stream_id,
+             };
+ 
+-            self.ftr.tx_relations.push(tx_relation);
++            let _ = tx_relation; // ceiling: keep nothing per relation
+         }
+ 
+         Ok(())

@@ -39,6 +39,9 @@ const prepare = async (page) => {
   await page.setRequestInterception(true);
   page.on("request", (q) => (q.url().startsWith(origin) || q.url().startsWith("data:") ? q.continue() : q.abort()));
 };
+// a swapped-out page leaves RssAnon: a run that swaps reads too low, so record both (added Dec 24, workload unchanged)
+const cgroup = "/sys/fs/cgroup" + fs.readFileSync("/proc/self/cgroup", "utf8").trim().split("::")[1];
+const jobSwap = () => +fs.readFileSync(`${cgroup}/memory.swap.current`, "utf8");
 const runs = [];
 for (let i = 0; i < +repeats; i++) {
   const out = {};
@@ -52,14 +55,18 @@ for (let i = 0; i < +repeats; i++) {
       const loaded = new Promise((r) => (done = r));
       page.on("console", (m) => { if (m.text().includes("Done with loading ftr")) done(); if (m.type() === "error") errors.push(m.text().slice(0, 300)); });
       page.on("pageerror", (e) => errors.push(String(e).slice(0, 300)));
-      let peak = 0, timer;
+      let peak = 0, timer, renderer_swap = 0, job_swap = 0;
       const start = Date.now();
       if (state !== "blank") {
         const b = await browser.target().createCDPSession();
         timer = setInterval(async () => {
           try {
             const { processInfo } = await b.send("SystemInfo.getProcessInfo");
-            for (const p of processInfo) if (p.type === "renderer") peak = Math.max(peak, status(p.id, "RssAnon"));
+            for (const p of processInfo) if (p.type === "renderer") {
+              peak = Math.max(peak, status(p.id, "RssAnon"));
+              renderer_swap = Math.max(renderer_swap, status(p.id, "VmSwap"));
+              job_swap = Math.max(job_swap, jobSwap());
+            }
           } catch {}
         }, 20);
         const load = `?load_url=${encodeURIComponent(origin + "/data.ftr")}`;
@@ -92,7 +99,7 @@ for (let i = 0; i < +repeats; i++) {
       const m = await measure(browser, page);
       clearInterval(timer);
       const wasm = await page.evaluate(() => window.__mem?.buffer.byteLength ?? 0);
-      out[state] = { anon: m.anon, anon_peak: peak, anon_all: m.anon_all, wasm, load_s, errors };
+      out[state] = { anon: m.anon, anon_peak: peak, renderer_swap, job_swap, anon_all: m.anon_all, wasm, load_s, errors };
       if (shot && state === "used" && i === 0) await page.screenshot({ path: shot });
     } finally {
       await browser.close();
@@ -102,3 +109,4 @@ for (let i = 0; i < +repeats; i++) {
   console.log(JSON.stringify(out));
 }
 server.close();
+process.exit(0); // open connections kept node alive

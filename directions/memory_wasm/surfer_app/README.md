@@ -3,9 +3,12 @@
 
 Dec 23. Baseline and frozen workload, written before any code change. Surfer `55124fa` (the hosted build of Dec 14), `ftr_parser` 0.3.0 from crates.io, unchanged. The git head of `ftr_parser` also says 0.3.0 but differs; cite the crate.
 
-## Verdict
-**Conditional (judgment): it clears the memory bar at 10^5 transactions, but the case for that workload is weak.** At 10^5 the parser's structures are 98 MB, 23% of app-controlled peak page memory (49% after settling). No user reports large FTR files; at 10^4 the share is 8%; and the web viewer cannot open the recorder's default (compressed) files. Take it as third app only if a workload nobody has reported is acceptable.
-Sniffnet deserves the same check, starting with whether real captures hold enough connections; it has no browser build, so "page memory" would need another definition.
+## Verdict (corrected Dec 24)
+**As Surfer is, storing transactions in less space lowers the peak by nothing.** The peak comes from a debug log line that turns the whole downloaded file into text ([details](#load-peak-explained)).
+- With that one line fixed first, storage can matter: keeping no transactions at all would save 41% of the peak the app controls. The bar is 20%, and a real compact form saves less than that ceiling.
+- Our first verdict (464 MB peak, 23% share, estimated 25% saving) was wrong: about 98 MB of that peak came from our measuring setup. The older sections below keep those numbers and are marked.
+- **Demand is weak:** no user reports large FTR files, and the web viewer cannot open the recorder's default (compressed) files.
+- Sniffnet would need the same check first, and has no browser build.
 
 ## Do people have large files? (read)
 - **Producers:** MINRES [LWTR4SC](https://github.com/Minres/LWTR4SC) (the format's spec and writer), its [SystemC-Components](https://github.com/Minres/SystemC-Components) TLM recorders (default file type CFTR, compressed), and a few others ([ftr-io](https://github.com/kleverhq/ftr-io) lists a function-lifetime writer). Viewers: [SCViewer](https://github.com/Minres/SCViewer), impulse, Surfer.
@@ -38,7 +41,7 @@ MB = 10^6. `harness mem FILE` (64-bit) and [wasm_mem.mjs](wasm_mem.mjs) (wasm32,
 | times (BigUint heap) | 0 | 0 | 0.66 |
 The string dictionary, maps and the rest are under 0.02. The candidate report guessed 350 B per transaction with 4 attributes. Relations are partly attached twice: 127,366 copies for 50,000 relations instead of 100,000.
 
-## Browser (measured)
+## Browser (first measurement; peaks are about 98 MB too high)
 Prebuilt app served locally, headless Chrome, software WebGL, shared host. Renderer `anon`, MB, medians of 3; settled (after forced GC) / peak (polled every 20 ms). Blank page: 35.8. *Loaded* = file parsed; *used* = every stream added, then zoom and pan.
 | | tlm 10^4 | tlm 10^5 | lwtr 10^5 |
 |---|---|---|---|
@@ -47,10 +50,11 @@ Prebuilt app served locally, headless Chrome, software WebGL, shared host. Rende
 | used | 116 / 168 | 337 / 454 | 233 / 247 |
 | Wasm size: empty, loaded, used | 9, 19, 33 | 9, 132, 252 | 9, 62, 185 |
 - Loading takes 13 s (tlm 10^5) and freezes the page.
-- At 10^5 the load peak is 227 MB above the settled value. **I did not attribute this.** It is larger with more data; Wasm memory growth copying is a guess.
+- At 10^5 the load peak is 227 MB above the settled value. Attributed Dec 24 (below); Wasm growth copying, guessed here before, is not a cause.
 - Drawing all streams adds 120 MB of Wasm at 10^5: not in the parser structures. Real files: `my_db.ftr` loads (73 / 152); `multicore.ftr` shows the parse error in the app's log.
 
-## Verdict against the 20% bar
+## First verdict against the 20% bar (wrong, kept for the record)
+(Superseded Dec 24: peak without DevTools is 355 MB, app-controlled 319, and storing nothing saves 0 of it. See below.)
 App-controlled = peak minus blank page = 464 - 36 = **428 MB** (tlm 10^5).
 | measured share of parser structures | tlm 10^4 | tlm 10^5 | lwtr 10^5 |
 |---|---|---|---|
@@ -60,6 +64,40 @@ App-controlled = peak minus blank page = 464 - 36 = **428 MB** (tlm 10^5).
 - loose upper bound: the peak cannot fall below about the empty app's, so at most 464 - 136 = 328 MB (77%)
 - removing all 98 MB of structures, counting nothing else: 23%
 - a compact form of about 130 B per transaction frees about 85 MB live, about 107 MB of Wasm: **25%**, above the 20% bar by little. If the unexplained load peak shrinks with the data, much more. So the pass depends on the loader also avoiding temporary copies, and drawing memory is out of reach
+
+## Load peak explained
+Dec 24; tlm 10^5; MB; medians of 3. My [build.sh](build.sh) of `55124fa` in browser.mjs's setup repeats the baseline: blank 36, empty 69 / 135, loaded settled 237, peak 448-460 in three series (published 237 / 464; single runs 433-465).
+**One line in Surfer causes much of the peak.** `SystemState::update` runs `trace!("{message:?}")`, and the web logger has no level filter. So `FileDownloaded` formats every downloaded byte as text, also in release. Wasm memory reaches 132 MB before the parser starts (heap peak 101 MB). [notrace.patch](patches/notrace.patch) skips that one message.
+**The setup inflates the published peak: 464 should be about 355.** DevTools holds that huge log message in the page's process. [peak.mjs](peak.mjs) `bare` opens Chrome with no DevTools and reads `/proc`.
+| cause, tested one at a time | peak | settled |
+|---|---|---|
+| DevTools attached (453 to 355); of it, download copies (`dropBodies`) | 98; 11 | about 9; 13 |
+| the log line (bare 355 to 258) | 97 | 33-35 |
+| garbage not yet collected (log patched: unforced vs forced GC) | | about 6 |
+| second Rust copy of the file (`to_vec`, 8.8 MB of heap) | 9, within run spread | 8 |
+| `Vec` growth (exact attribute capacity: heap 100 to 80 MB) | 4, within spread | 19 |
+| Wasm growth copying (memory grown to 342 MB up front) | none (5, spread) | none |
+| software WebGL (GPU process, 134 MB, not in the renderer) | 0 | 0 |
+
+Copies, `Vec` and growth: [probe.patch](patches/probe.patch), in the DevTools setup with the log line present, where its memory can hide their effect on the peak.
+**Unexplained:** with the log patched, a short spike to 258 as loading ends, about 63 MB over the unforced end value (195). Likely V8's optimizing compiler (not shown): with it off, the patched ceiling build peaks at 96, not 170 (1 run); the original then did not load in 250 s. The JavaScript copy of the download was not tested alone.
+**Ceiling** ([ceiling.patch](patches/ceiling.patch): reads the whole file, keeps no transaction or relation; load 13 s to 2 s):
+| | peak, bare | peak, DevTools + `dropBodies` | settled |
+|---|---|---|---|
+| original | 355 | 433 | 224 |
+| ceiling | **355** | 445 | 201 |
+| log patched | 258 | 258 | 189 |
+| log patched + ceiling | **167** | 170 | 90 |
+
+| 20% of (peak - blank), bare | bar | most storage can save | clears? |
+|---|---|---|---|
+| Surfer as is | 64 of 319 | **0** | **no** |
+| with the log line patched | 44 of 222 | 91-94 (41%) | yes, at the ceiling only |
+
+- The second row is a different baseline. Adopting it means changing Surfer first; a real compact form saves less than the ceiling.
+- Settled, as is, the ceiling saves 23 MB (bare unforced 228 to 209).
+- **Swap:** the first baseline and the first series ran in a 2 GB job shared with builds, swap not recorded. Rerun in a browser-only job with `VmSwap` and job swap recorded (0): same values.
+- Run: `heavy-run 5 4 -- timeout 3600 ./build.sh WORK [patches/X.patch]`; browser runs in a separate job: `node peak.mjs DIST FILE 3 bare`.
 
 ## Who reads these fields, and the boundary (read)
 About 50 lines in 5 files of `libsurfer/src` read the fields: `transactions.rs` 19, `drawing_canvas.rs` 12, `tooltips.rs` 10, `transaction_container.rs` 6, `wave_data.rs` 3 (regex count).
