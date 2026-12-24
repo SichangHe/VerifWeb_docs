@@ -6,7 +6,7 @@
 Status: done, except load times and sandboxed multi-process. The plan below (from "Questions" on) was committed before any result; changes to it are under "Deviations".
 
 Which commit each number belongs to
-- memory: ours is `b83728e43`; not measured again since
+- memory: ours is `b83728e43` in the first results; `11764c3f4` under "Memory again on the final code", on a second lab machine
 - compatibility: ours is `b83728e43`, and `11764c3f4` (branch `oak-1proc-iso-sandbox-fixes`) under "After the fixes"
 - stock is `c15869a26` everywhere
 
@@ -52,7 +52,7 @@ Total memory of all Servo processes (PSS + swap) in MB: median (minimum-maximum)
     - so a sandboxed multi-process Servo, the fair security comparison, is not measured
 
 ### What this means
-One process for all tabs saves roughly a third of Servo's memory at 20 separate tabs (12% in the linked set), compared with Servo's own multi-process mode. Our isolation changes cost no measurable memory for separate tabs, with the split on or off; the split costs a few MB for each extra event loop when tabs that opened each other embed the same third party. The saving is not one against Chrome, and it gives up the operating system's separation between tabs.
+One process for all tabs saves roughly a third of Servo's memory at 20 separate tabs (27 to 36% over both measurements; 12% in the linked set), compared with Servo's own multi-process mode. Our isolation changes cost no measurable memory for separate tabs, with the split on or off; the split costs a few MB for each extra event loop when tabs that opened each other embed the same third party. The saving is not one against Chrome, and it gives up the operating system's separation between tabs.
 
 ### Caveats
 - synthetic pages, headless, software rendering, no media support: absolute numbers do not transfer
@@ -72,6 +72,25 @@ Why: the memory results above are for `b83728e43`, before the coordinator's perm
 - same scripts, metric, settling rule and three-part threshold for a meaningful difference as below
 - different from before: tabs go straight to 20, without stops at 1, 5 and 10; memory cap 6 GB without swap
 - absolute numbers are not compared with the first machine's; only differences between configurations on the same machine count
+
+### Result
+[F] Final code (`11764c3f4`), second lab machine. MB, median (minimum-maximum) of 5 runs; +/- is against stock with one process.
+
+| 20 tabs | stock, one process | stock, multi-process | ours, split off | ours, split on |
+|---|---|---|---|---|
+| light pages, 20 sites | 328 (327-328) | 508 (503-508), **+55%** | 329 (329-337) | 329 (325-335) |
+| heavy pages, 20 sites | 1317 (1311-1320) | 1813 (1802-1826), **+38%** | 1316 (1313-1318) | 1308 (1300-1325) |
+| linked pages with a shared third-party frame | 1470 (1469-1474) | 1668 (1664-1674), **+13%** | 1471 (1468-1473) | 1517 (1513-1519), +3% |
+
+- same answer as for the older commit
+    - split off: no difference shown, medians within 1 MB
+        - light pages: the ranges do not overlap, but the difference is 1 MB
+    - split on, separate tabs: no difference shown (at most 9 MB less, 1%)
+    - split on, linked tabs: 47 MB more, for 19 more script threads, about 2.5 MB per extra event loop; below the 5% threshold
+- one process against stock's multi-process mode: 180, 496 and 197 MB less, so 35, 27 and 12% below it
+- process and thread counts are the same as in the older measurement
+- 60 of 60 runs loaded all 20 tabs and settled; no swap, no process killed, highest use 1.7 of 6 GB
+- load was 11 to 30 from other jobs during the runs
 
 ## Results: compatibility
 Ours at `b83728e43`, before the fixes; for the state after them, see "After the fixes" below.
