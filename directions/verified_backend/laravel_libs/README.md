@@ -21,11 +21,12 @@ Question to 3 agents judging separately ([panel.md](panel.md) is what they got):
 ## Second choice: Tokio's semaphore
 Same method of choice, 3 other agents, again unanimous: `sync/batch_semaphore.rs` of Tokio 1.54.1, on which Laravel Rust's database pool waits.
 - for: many waiters, each of which may give up at any moment, and permits that must not get lost; `mysql_async` has a real bug of this kind
-- strongest objection: the linked list is only trusted, so the hardest memory handling is left out, and the design is not new ([a similar one](https://arxiv.org/abs/2111.12682) was proven in 2021)
+- objection to the first version: the linked list is only trusted, so the hardest memory handling is left out. Settled on Dec 24: the list is proven too
+- strongest objection that remains: the design is not new ([a similar one](https://arxiv.org/abs/2111.12682) was proven in 2021)
 - result: the [private repository tokio-semaphore-verus](https://github.com/SichangHe/tokio-semaphore-verus); its `SPEC.md` has the promises, assumptions and limits
 
 ## Third choice: `OnceCell` of `once_cell`
-The question to 3 agents: Tokio's linked list, which the semaphore proof only trusts, or another library with a liveness promise? They first named three different ones. After seeing each other's reasons once, all chose `sync::OnceCell` of `once_cell` 1.21.4, which Laravel Rust's logging uses.
+The question to 3 agents: Tokio's linked list, which the semaphore proof only trusted then, or another library with a liveness promise? They first named three different ones. After seeing each other's reasons once, all chose `sync::OnceCell` of `once_cell` 1.21.4, which Laravel Rust's logging uses.
 - for: small enough for hours, and it teaches something new: who is woken is not yet served. It also has notes on the stacks of sleeping threads, the memory handling that the semaphore proof left out
 - strongest objection: the original uses weaker memory orderings than the proof can treat, and the design is that of the standard library's `Once`
 - result: the [private repository once-cell-verus](https://github.com/SichangHe/once-cell-verus); its `SPEC.md` has the promises, assumptions and limits
