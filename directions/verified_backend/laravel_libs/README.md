@@ -10,7 +10,7 @@ Its lock file names 463 libraries, 102 of them used directly. The lists cover th
 
 Three agents wrote them from the sources and brief web searches. "Nothing found" is weak evidence. Suspected bugs in them were only read, never run, except those of mysql_async.
 
-A find from this list: two liveness bugs in a connection pool, [mysql_async_pool.md](mysql_async_pool.md), run and reproduced.
+A find from this list: two liveness bugs in a connection pool, [mysql_async_pool.md](mysql_async_pool.md), run and reproduced. A find on the way to the fourth proof: two in a queue of timers, [delay_queue.md](delay_queue.md), reproduced too.
 
 ## First choice: `want` with `try-lock`
 Question to 3 agents judging separately ([panel.md](panel.md) is what they got): which library first? All three chose `want`, the signal in Hyper's HTTP client between "I have a request" and "I am ready for one".
@@ -30,3 +30,9 @@ The question to 3 agents: Tokio's linked list, which the semaphore proof only tr
 - for: small enough for hours, and it teaches something new: who is woken is not yet served. It also has notes on the stacks of sleeping threads, the memory handling that the semaphore proof left out
 - strongest objection: the original uses weaker memory orderings than the proof can treat, and the design is that of the standard library's `Once`
 - result: the [private repository once-cell-verus](https://github.com/SichangHe/once-cell-verus); its `SPEC.md` has the promises, assumptions and limits
+
+## Fourth choice: Tokio's timer
+The question to 2 agents, each without seeing the other's answer: where can being served fail in a way that the first three do not show? Both put a timer first, before the flow control of HTTP/2 and `FuturesUnordered`.
+- for: nobody forgets the sleeper, but it is filed where the driver looks too late. Tokio had this very fault until 1.53. All timeouts of Laravel Rust hang on this code
+- strongest objection: the proof believes that the operating system ends the driver's sleep in time, and that the program goes back to the driver. The second is what real programs break
+- result: the [private repository tokio-timer-verus](https://github.com/SichangHe/tokio-timer-verus); its `SPEC.md` has the promises, assumptions and limits
