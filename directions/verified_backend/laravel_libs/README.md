@@ -17,3 +17,9 @@ Question to 3 agents judging separately ([panel.md](panel.md) is what they got):
 - for: the promise "the sleeper is woken and learns it" is liveness, says something in plain words, and the real code is small enough for a day
 - strongest objection: a theorem about endless runs speaks about a model. It says nothing about the code unless every move of the model is tied to an atomic operation of the code. The proof does this with a log
 - result: the [private repository want-verus](https://github.com/SichangHe/want-verus); its `SPEC.md` has the promises, assumptions and limits
+
+## Second choice: Tokio's semaphore
+Same method of choice, 3 other agents, again unanimous: `sync/batch_semaphore.rs` of Tokio 1.54.1, on which Laravel Rust's database pool waits.
+- for: many waiters, each of which may give up at any moment, and permits that must not get lost; `mysql_async` has a real bug of this kind
+- strongest objection: the linked list is only trusted, so the hardest memory handling is left out, and the design is not new ([a similar one](https://arxiv.org/abs/2111.12682) was proven in 2021)
+- result: the [private repository tokio-semaphore-verus](https://github.com/SichangHe/tokio-semaphore-verus); its `SPEC.md` has the promises, assumptions and limits
