@@ -13,7 +13,13 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = pathlib.Path(__file__).resolve().parent
 VERUS = sys.argv[1] if len(sys.argv) > 1 else "verus"
 LOOK = "Some(rx) => Some(rx.poll(cx)),"
+WAIT = "            Some(Poll::Pending) | None => {}\n"
+TOP = "        // VERUS: `this.cancel_rx.as_mut()"
 ONLY = sys.argv[2] if len(sys.argv) > 2 else ""
+# What switches a check off, or is believed without proof. Verus accepts all of it, so it is counted:
+# the trusted files may have as much as they have now, the proven files nothing.
+UNCHECKED = r"\bassume\s*\(|\bassume_\w+|\badmit\s*\(|\baxiom fn\b|\bexternal\w*|exec_allows_no_decreases|no_verify"
+TRUSTED = {'outside.rs': 25, 'waker.rs': 8}
 MUTANTS = [
     ("unchanged", "hyper.rs", "", ""),
     ("Hyper before its fix: the answer task ends without telling the upload task", "hyper.rs",
@@ -22,7 +28,7 @@ MUTANTS = [
      "                    Poll::Pending => {\n                        self.call_back = Some(call_back);\n                        return Poll::Pending;\n                    }",
      "                    Poll::Pending => (),"),
     ("the answer task tells although the answer came", "hyper.rs",
-     "                call_back.send(Ok(res));\n", "                call_back.send(Ok(res));\n                self.when.cancel();\n"),
+     "let Tracked(d) = call_back.send(Ok(res));\n", "let Tracked(d) = call_back.send(Ok(res));\n                self.when.cancel();\n"),
     ("an unfinished upload gets no task", "hyper.rs", "                    execute_pipe(executor, pipe);\n", ""),
     ("cancel drops the sender instead of sending the note", "hyper.rs",
      "let (_, Tracked(tx)) = cancel_tx.send(());", "let Tracked(tx) = cancel_tx.drop();"),
@@ -64,18 +70,50 @@ MUTANTS = [
      "                ||| b == Sys { answer: Answer::Answered, mail: b.mail, ..a } && Mail::tx_leave(a.mail, b.mail)\n", ""),
     ("liveness: Tokio may put the question off for ever", "live.rs",
      "!(who is PutOff) ==>\n", "!(who is PutOff) && !(who is Check) ==>\n"),
+    # ---- found by review: proof lines that make up what a contract asks for ----
+    ("the upload task throws the empty mailbox away and only says that the note cannot come", "hyper.rs", WAIT,
+     "            Some(Poll::Pending) => {\n                if let Some(rx) = self.cancel_rx.take() { rx.drop(); }\n"
+     "                proof { self.looked@ = Last::Canceled; }\n            }\n            None => {}\n"),
+    ("the same, and it hands in the token of the mailbox that it threw away", "hyper.rs", WAIT,
+     "            Some(Poll::Pending) => {\n                if let Some(rx) = self.cancel_rx.take() {\n"
+     "                    let Tracked(t) = rx.drop();\n                    proof { *self.left.borrow_mut() = Some(t); }\n                }\n"
+     "                proof { self.looked@ = Last::Canceled; }\n            }\n            None => {}\n"),
+    ("the same, and it takes the token out instead of dropping the receiver", "hyper.rs", WAIT,
+     "            Some(Poll::Pending) => {\n                if let Some(oneshot::Receiver { inner, rx }) = self.cancel_rx.take() {\n"
+     "                    proof { *self.left.borrow_mut() = Some(rx.get()); }\n                }\n"
+     "                proof { self.looked@ = Last::Canceled; }\n            }\n            None => {}\n"),
+    ("without its mailbox the upload task resets the upload", "hyper.rs", TOP,
+     "        if self.cancel_rx.is_none() {\n            self.pipe.send_reset(Reason::CANCEL);\n            return Poll::Ready(());\n        }\n" + TOP),
+    ("the upload task looks into the mailbox only when the body is new", "hyper.rs", LOOK,
+     "Some(rx) => if first_turn() { Some(rx.poll(cx)) } else { Some(Poll::Pending) },",
+     ("hyper.rs", "// ---- src/proto/h2/client.rs: the upload task ----\n", "fn first_turn() -> bool { true }\n")),
+    ("the answer task never looks for the answer", "hyper.rs", "match self.when.rest.poll(cx) {",
+     "match Poll::<Result<Response, Error>>::Pending {"),
+    ("the answer task does not hand the answer over", "hyper.rs",
+     "let Tracked(d) = call_back.send(Ok(res));\n                proof { *self.delivered.borrow_mut() = Some(d); }\n", ""),
+    ("the upload task never sends the body", "hyper.rs", "match self.pipe.poll(cx) {\n            Poll::Ready(result)",
+     "match Poll::<Result<(), Error>>::Pending {\n            Poll::Ready(result)"),
+    # ---- switches and beliefs that Verus accepts; the count above refuses them ----
+    ("the upload task may loop for ever", "hyper.rs", "    fn poll(&mut self, cx: &mut Context<'_>) -> (r: Poll<()>)\n        requires old(self).wf(),\n        ensures\n            old(self).cancel_rx is None",
+     "    #[verifier::exec_allows_no_decreases_clause]\n    fn poll(&mut self, cx: &mut Context<'_>) -> (r: Poll<()>)\n        requires old(self).wf(),\n        ensures\n            old(self).cancel_rx is None"),
+    ("an assumption in the proven code", "hyper.rs", TOP, "        proof { assume(false); }\n" + TOP),
+    ("a proven function is no longer checked", "hyper.rs", "    pub fn cancel(&mut self)", "    #[verifier::external_body]\n    pub fn cancel(&mut self)"),
 ]
 
 
 def check(mutant):
-    name, file, old, new = mutant
+    name, file, old, new, *more = mutant
     with tempfile.TemporaryDirectory() as d:
-        for f in HERE.glob("*.rs"):
-            text = f.read_text()
-            if f.name == file and old:
-                assert text.count(old) == 1, (name, text.count(old))
-                text = text.replace(old, new)
-            (pathlib.Path(d) / f.name).write_text(text)
+        texts = {f.name: f.read_text() for f in HERE.glob("*.rs")}
+        for file, old, new in [(file, old, new), *more]:
+            if old:
+                assert texts[file].count(old) == 1, (name, old, texts[file].count(old))
+                texts[file] = texts[file].replace(old, new)
+        for f, text in texts.items():
+            (pathlib.Path(d) / f).write_text(text)
+        found = [f for f, text in texts.items() if len(re.findall(UNCHECKED, text)) != TRUSTED.get(f, 0)]
+        if found:
+            return f"{'rejected':12}{name}\n{'':14}script: more (or less) is trusted or unchecked in {', '.join(found)}"
         cmd = ["nice", VERUS, "--num-threads", "1", "--crate-type=lib", "lib.rs"]
         out = subprocess.run(cmd, capture_output=True, text=True, cwd=d, timeout=300)
     text = out.stdout + out.stderr

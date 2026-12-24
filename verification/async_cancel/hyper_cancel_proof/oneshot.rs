@@ -353,7 +353,8 @@ impl<T> Inner<T> {
             old(rx).instance_id() == self.inst@.id(),
             old(rx).value() is Idle,
         ensures
-            final(rx).value() is Gone,
+            final(rx).instance_id() == self.inst@.id(),
+            final(rx).value() == Rx::<T>::Gone(old(rx).value()->Idle_0),
     {
         atomic_with_ghost!(&self.complete => store(true); ghost g => {
             self.inst.borrow().rx_drop(&mut g, rx);
@@ -441,11 +442,15 @@ impl<T> Receiver<T> {
     }
 
     /// VERUS: `Drop::drop`
-    pub fn drop(self)
+    pub fn drop(self) -> (r: Tracked<Chan::rx<T>>)
         requires self.wf(),
+        ensures
+            r@.instance_id() == self.chan(),
+            r@.value() == Rx::<T>::Gone(self.last()),
     {
         let Receiver { inner, rx: Tracked(mut rx) } = self;
         inner.drop_rx(Tracked(&mut rx));
+        Tracked(rx)
     }
 }
 

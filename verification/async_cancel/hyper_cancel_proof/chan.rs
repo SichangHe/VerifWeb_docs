@@ -59,9 +59,9 @@ pub ghost enum Rx<T> {
     /// Holds the lock of the note.
     HoldingData,
     /// Being dropped: `complete` is set; holds the waker's lock; done with it.
-    Dropping,
-    DropHolding,
-    Gone,
+    Dropping(Last<T>),
+    DropHolding(Last<T>),
+    Gone(Last<T>),
 }
 
 impl<T> Tx<T> {
@@ -312,33 +312,33 @@ tokenized_state_machine!{
         }
         transition!{
             rx_drop() {
-                require pre.rx is Idle;
+                require let Rx::Idle(l) = pre.rx;
                 update complete = true;
                 update closed = true;
-                update rx = Rx::Dropping;
+                update rx = Rx::Dropping(l);
             }
         }
         transition!{
             rx_drop_lock() {
-                require pre.rx is Dropping;
+                require let Rx::Dropping(l) = pre.rx;
                 require !pre.waker_lk;
                 update waker_lk = true;
-                update rx = Rx::DropHolding;
+                update rx = Rx::DropHolding(l);
             }
         }
         transition!{
             rx_drop_lock_fails() {
-                require pre.rx is Dropping;
+                require let Rx::Dropping(l) = pre.rx;
                 require pre.waker_lk;
-                update rx = Rx::Gone;
+                update rx = Rx::Gone(l);
             }
         }
         transition!{
             rx_drop_take() {
-                require pre.rx is DropHolding;
+                require let Rx::DropHolding(l) = pre.rx;
                 update waker = None;
                 update waker_lk = false;
-                update rx = Rx::Gone;
+                update rx = Rx::Gone(l);
             }
         }
 

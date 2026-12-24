@@ -39,6 +39,9 @@ impl PipeToSendStream {
     /// The body ended with an error.
     pub uninterp spec fn failed(&self) -> bool;
 
+    /// This task will be woken to send more.
+    pub uninterp spec fn wakes(&self, task: int) -> bool;
+
     #[verifier::external_body]
     pub fn new(body: Body, tx: SendStream) -> (r: Self)
         ensures r.reset() is None,
@@ -57,6 +60,7 @@ impl PipeToSendStream {
             r is Ready ==> final(self).ended(),
             r matches Poll::Ready(Err(_)) ==> final(self).failed(),
             r matches Poll::Ready(Ok(_)) ==> !final(self).failed(),
+            r is Pending ==> final(self).wakes(current(*old(cx))),
             *final(cx) == *old(cx),
     { unimplemented!() }
 }
@@ -69,6 +73,12 @@ impl ResponseRest {
     /// The server's answer or an error came.
     pub uninterp spec fn answered(&self) -> bool;
 
+    /// What came.
+    pub uninterp spec fn result(&self) -> Result<Response, Error>;
+
+    /// This task will be woken when the answer comes.
+    pub uninterp spec fn wakes(&self, task: int) -> bool;
+
     #[verifier::external_body]
     pub fn new(fut: ResponseFuture, ping: Recorder, send_stream: Option<SendStream>) -> Self { unimplemented!() }
 
@@ -76,7 +86,8 @@ impl ResponseRest {
     #[verifier::external_body]
     pub fn poll(&mut self, cx: &mut Context<'_>) -> (r: Poll<Result<Response, Error>>)
         ensures
-            r is Ready ==> final(self).answered(),
+            r matches Poll::Ready(v) ==> final(self).answered() && final(self).result() == v,
+            r is Pending ==> final(self).wakes(current(*old(cx))),
             *final(cx) == *old(cx),
     { unimplemented!() }
 }
@@ -102,7 +113,18 @@ impl Callback {
     { unimplemented!() }
 
     #[verifier::external_body]
-    pub fn send(self, val: Result<Response, Error>) { unimplemented!() }
+    pub fn send(self, val: Result<Response, Error>) -> (r: Tracked<Delivered>)
+        ensures r@.line() == self, r@.val() == val,
+    { unimplemented!() }
+}
+
+/// Proof that `send` was called on the line `line()` with `val()`.
+#[verifier::external_body]
+pub tracked struct Delivered {}
+
+impl Delivered {
+    pub uninterp spec fn line(&self) -> Callback;
+    pub uninterp spec fn val(&self) -> Result<Response, Error>;
 }
 
 pub struct FutCtx {

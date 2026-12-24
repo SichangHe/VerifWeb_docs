@@ -71,7 +71,7 @@ with tempfile.TemporaryDirectory() as t:
     for f in HERE.glob("*.rs"):
         (d / "new" / f.name).write_text(f.read_text())
     with (d / "new/oneshot.rs").open("a") as f:
-        f.write(uses("r.poll(cx)", "s.send(()).0.is_ok()", "{ s.drop(); }", "r.drop()"))
+        f.write(uses("r.poll(cx)", "s.send(()).0.is_ok()", "{ s.drop(); }", "{ r.drop(); }"))
     flags = ["-Copt-level=3", "-Ccodegen-units=1", "-Cpanic=abort"]
     for cmd, where in (
         ([RUSTC, "--edition=2021", "--crate-type=lib", *flags, f"--emit=asm={d}/orig.s", "lib.rs"], d / "orig"),

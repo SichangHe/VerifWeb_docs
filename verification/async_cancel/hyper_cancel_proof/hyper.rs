@@ -18,6 +18,7 @@ pub struct PipeMap {
     pub cancel_rx: Option<oneshot::Receiver<()>>,
     // VERUS: how the last look into the mailbox ended
     pub looked: Ghost<Last<()>>,
+    pub left: Tracked<Option<Chan::rx<()>>>,
 }
 
 impl PipeMap {
@@ -39,6 +40,9 @@ impl PipeMap {
             final(self).cancel_rx matches Some(rx) ==> rx.wf() && rx.chan() == old(self).cancel_rx->0.chan()
                 && rx.last() == final(self).looked@,
             r is Pending ==> final(self).wf(),
+            old(self).cancel_rx is Some && final(self).cancel_rx is None ==> (final(self).left@ matches Some(t)
+                && t.instance_id() == old(self).cancel_rx->0.chan() && t.value() == Rx::<()>::Gone(Last::Canceled)),
+            old(self).cancel_rx is None ==> body_turn(r, final(self).pipe, current_task(*old(cx))),
     {
         // VERUS: `this.cancel_rx.as_mut().map(|rx| Pin::new(rx).poll(cx))`
         let cancel_result = match &mut self.cancel_rx {
@@ -60,7 +64,8 @@ impl PipeMap {
             Some(Poll::Ready(Err(_))) => {
                 // VERUS: `*this.cancel_rx = None;`, which drops the receiver
                 if let Some(rx) = self.cancel_rx.take() {
-                    rx.drop();
+                    let Tracked(t) = rx.drop();
+                    proof { *self.left.borrow_mut() = Some(t); }
                 }
             }
             Some(Poll::Pending) | None => {}
@@ -84,15 +89,20 @@ impl PipeMap {
 pub open spec fn upload_turn(looked: Last<()>, r: Poll<()>, pipe: PipeToSendStream, me: int) -> bool {
     match looked {
         Last::Got(_) => r is Ready && pipe.reset() == Some(Reason::CANCEL),
-        Last::Waiting(w) => w == me && body_turn(r, pipe),
-        Last::Canceled => body_turn(r, pipe),
+        Last::Waiting(w) => w == me && body_turn(r, pipe, me),
+        Last::Canceled => body_turn(r, pipe, me),
         Last::Fresh => false,
     }
 }
 
-/// It ends only when the body does, and resets the stream only when the body failed.
-pub open spec fn body_turn(r: Poll<()>, pipe: PipeToSendStream) -> bool {
-    if r is Ready { pipe.ended() && (pipe.reset() is None || pipe.failed()) } else { pipe.reset() is None }
+/// It ends only when the body does, and resets the stream only when the body failed. If it sleeps, it
+/// has asked the body for more.
+pub open spec fn body_turn(r: Poll<()>, pipe: PipeToSendStream, me: int) -> bool {
+    if r is Ready {
+        pipe.ended() && (pipe.reset() is None || pipe.failed())
+    } else {
+        pipe.reset() is None && pipe.wakes(me)
+    }
 }
 
 // ---- src/proto/h2/client.rs: the part of the answer task that holds the mailbox ----
@@ -136,6 +146,8 @@ pub struct SendWhen {
     pub call_back: Option<Callback>,
     // VERUS: the line back to the caller, as it was when it said that the caller gave up
     pub gave_up: Ghost<Option<Callback>>,
+    // VERUS: proof that the caller was sent something
+    pub delivered: Tracked<Option<Delivered>>,
 }
 
 impl SendWhen {
@@ -154,7 +166,8 @@ impl SendWhen {
         proof { self.gave_up@ = None; }
         match self.when.rest.poll(cx) {
             Poll::Ready(Ok(res)) => {
-                call_back.send(Ok(res));
+                let Tracked(d) = call_back.send(Ok(res));
+                proof { *self.delivered.borrow_mut() = Some(d); }
                 Poll::Ready(())
             }
             Poll::Pending => {
@@ -170,7 +183,8 @@ impl SendWhen {
                 Poll::Ready(())
             }
             Poll::Ready(Err(e)) => {
-                call_back.send(Err(e));
+                let Tracked(d) = call_back.send(Err(e));
+                proof { *self.delivered.borrow_mut() = Some(d); }
                 Poll::Ready(())
             }
         }
@@ -178,14 +192,16 @@ impl SendWhen {
 }
 
 /// One turn of the answer task.
-/// - it sleeps, and will be woken to ask again
-/// - it ends: the server's answer (or an error) came, and it leaves the mailbox alone; or the caller
-///   gave up, and it told the upload task
+/// - it sleeps, and will be woken when the answer comes and when the caller gives up
+/// - it ends: the server's answer (or an error) came, it sends that to the caller and leaves the
+///   mailbox alone; or the caller gave up, and it told the upload task
 pub open spec fn answer_turn(pre: SendWhen, r: Poll<()>, post: SendWhen, me: int) -> bool {
     match r {
-        Poll::Pending => post.wf() && post.when.cancel_tx == pre.when.cancel_tx && post.call_back->0.wakes(me),
+        Poll::Pending => post.wf() && post.when.cancel_tx == pre.when.cancel_tx && post.call_back->0.wakes(me)
+            && post.when.rest.wakes(me),
         Poll::Ready(_) => match post.gave_up@ {
-            None => post.when.rest.answered() && post.when.cancel_tx == pre.when.cancel_tx,
+            None => post.when.rest.answered() && post.when.cancel_tx == pre.when.cancel_tx
+                && (post.delivered@ matches Some(d) && d.line() == pre.call_back->0 && d.val() == post.when.rest.result()),
             Some(line) => line.gone() && post.when.told(pre.when.cancel_tx->0.chan()),
         },
     }
@@ -217,7 +233,7 @@ fn poll_pipe(
                 // VERUS: Rust drops the receiver by itself
                 Poll::Ready(_) => {
                     proof { done = Some(pipe); }
-                    cancel_rx.drop()
+                    cancel_rx.drop();
                 }
                 Poll::Pending => {
                     let pipe = PipeMap {
@@ -226,6 +242,7 @@ fn poll_pipe(
                         ping: Some(ping.clone_ping()),
                         cancel_rx: Some(cancel_rx),
                         looked: Ghost(Last::Fresh),
+                        left: Tracked(None),
                     };
                     execute_pipe(executor, pipe);
                 }
@@ -248,6 +265,7 @@ fn poll_pipe(
         },
         call_back: Some(cb),
         gave_up: Ghost(None),
+        delivered: Tracked(None),
     });
     (Ghost(chan), Ghost(done))
 }
