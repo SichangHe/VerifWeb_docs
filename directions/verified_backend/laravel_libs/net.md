@@ -6,7 +6,7 @@ How to read the evidence:
 - "Source not on disk" = the crate is not in the cargo registry here. Where I read it, I fetched it from GitHub (tag or main, said in the entry).
 - "Opened" = I fetched the page (through a tool that returns a model summary, not raw text). "Search only" = I saw search excerpts.
 - "Nothing found" means one web search (or prior_work.md), so it is weak evidence.
-- No builds, no tests. Bugs suspected below are from reading code only.
+- No builds, no tests. Bugs suspected below are from reading code only, except where a run is linked.
 
 ## HTTP stack
 
@@ -109,9 +109,7 @@ How to read the evidence:
 - Spec: open connections never exceed max; a free slot is used by the oldest waiter. Liveness: if connections keep being returned, every waiting get_conn that is not cancelled is eventually served.
 - Verified: nothing found (searched pool hang / lost wakeup; no matching report seen, search only).
 - Size: waitlist 161, get_conn 162, recycler 298, pool/mod.rs about 300 without tests. One mutex plus a background task.
-- SUSPECTED BUG 1 (leak): get_conn dropped while health-checking an idle connection. Drop calls cancel_connection() only in state Connecting, not Checking. The idle connection has no pool pointer, so dropping it does not lower `exist`. Repeat max times and no connection can ever be opened.
-- SUSPECTED BUG 2 (lost wakeup): a returned connection pops waiter A and wakes it. A is dropped (timeout) before polling. unqueue finds nothing and wakes nobody. Waiter B stays asleep beside an idle connection; newer callers queue behind B.
-- Both need a test before anyone repeats them. [get_conn.rs](https://raw.githubusercontent.com/blackbeam/mysql_async/master/src/conn/pool/futures/get_conn.rs) on master looked the same for bug 1 (opened).
+- Two bugs, reproduced (Dec 24): a lost wake, and a slot leak over Unix sockets. See [mysql_async_pool.md](mysql_async_pool.md). Laravel Rust has its own pool and is not affected.
 
 ### rusqlite (0.43.0; not on disk), libsqlite3-sys (0.40.0; not on disk)
 - Safe wrapper and C bindings for SQLite (embedded database).
@@ -203,7 +201,7 @@ How to read the evidence:
 Macros and bindings only: aws-smithy-runtime-api-macros, inertia-laravel-rust-macros, tokio-macros, zeroize_derive, rustls-platform-verifier-android (Android), rustls-native-certs and platform-verifier (mostly OS certificate loading).
 
 ## Best small candidates
-1. mysql_async pool (~900 lines): "every uncancelled waiter is served"; two suspected violations above. Against: slightly over size, and untested; a confirmed bug would need a fix before a proof.
+1. mysql_async pool (~900 lines): "every uncancelled waiter is served"; two confirmed violations above. Against: slightly over size, and it needs the fix before a proof.
 2. hyper-util client pool (pool.rs, ~800 without tests): waiter liveness under cancellation. Against: the real guarantee spans client.rs too.
 3. aws-smithy retry token bucket (~400): bounds plus "retries resume after successes". Against: shallow, and relaxed atomics and floats are awkward for Verus.
 4. OpenTelemetry batch span processor (~500): every accepted span reaches the exporter, shutdown terminates. Against: needs assumptions on a user exporter that may hang.

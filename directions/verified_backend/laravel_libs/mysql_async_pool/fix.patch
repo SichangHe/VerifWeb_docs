@@ -1,0 +1,44 @@
+--- a/src/conn/pool/mod.rs
++++ b/src/conn/pool/mod.rs
+@@ -356,7 +356,10 @@
+ 
+     fn unqueue(&self, queue_id: QueueId) {
+         let mut exchange = self.inner.exchange.lock().unwrap();
+-        exchange.waiting.remove(queue_id);
++        // not in the queue: a wake was meant for this caller, so hand it on
++        if !exchange.waiting.remove(queue_id) && (exchange.available.len() > 0 || exchange.exist < self.opts.pool_opts().constraints().max()) {
++            exchange.waiting.wake();
++        }
+     }
+ }
+ 
+--- a/src/conn/pool/waitlist.rs
++++ b/src/conn/pool/waitlist.rs
+@@ -59,12 +59,14 @@
+         }
+     }
+ 
+-    pub(crate) fn remove(&mut self, id: QueueId) {
+-        if self.queue.remove(&id).is_some() {
++    pub(crate) fn remove(&mut self, id: QueueId) -> bool {
++        let was_there = self.queue.remove(&id).is_some();
++        if was_there {
+             self.metrics
+                 .active_wait_requests
+                 .fetch_sub(1, atomic::Ordering::Relaxed);
+         }
++        was_there
+     }
+ 
+     pub(crate) fn peek_id(&mut self) -> Option<QueueId> {
+--- a/src/conn/pool/futures/get_conn.rs
++++ b/src/conn/pool/futures/get_conn.rs
+@@ -154,7 +154,7 @@
+             // Remove the waker from the pool's waitlist in case this task was
+             // woken by another waker, like from tokio::time::timeout.
+             pool.unqueue(self.queue_id);
+-            if let GetConnInner::Connecting(..) = self.inner {
++            if let GetConnInner::Connecting(..) | GetConnInner::Checking(..) = self.inner {
+                 pool.cancel_connection();
+             }
+         }
