@@ -61,6 +61,18 @@ One process for all tabs saves roughly a third of Servo's memory at 20 separate 
 - background tabs were loaded once and then left alone; no long browsing sessions
 - other jobs ran on the machine (load 2 to 35); PSS does not depend on it, but caches filled by timing could
 
+## Memory again on the final code
+Why: the memory results above are for `b83728e43`, before the coordinator's permission ledger and the sandbox fixes.
+
+### Plan, committed before any result
+- question: does ours at `11764c3f4` use more memory than stock with one process at 20 tabs, split off or on; second, how much one process saves against stock's multi-process mode there
+- stock `c15869a26`, ours `11764c3f4`, both built on a second lab machine with the same compiler, profile and features as before
+- configurations: stock-1p, stock-mp, ours-off, ours-on; same flags as below
+- sets: light-diff, heavy-diff, linked; 20 tabs only, 5 repeats, configurations interleaved with the order rotated each repeat
+- same scripts, metric, settling rule and three-part threshold for a meaningful difference as below
+- different from before: tabs go straight to 20, without stops at 1, 5 and 10; memory cap 6 GB without swap
+- absolute numbers are not compared with the first machine's; only differences between configurations on the same machine count
+
 ## Results: compatibility
 Ours at `b83728e43`, before the fixes; for the state after them, see "After the fixes" below.
 
