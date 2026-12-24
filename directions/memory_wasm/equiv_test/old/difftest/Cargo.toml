@@ -1,0 +1,12 @@
+[package]
+name = "difftest"
+version = "0.0.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+# verify.sh puts the two source trees next to this file
+upstream = { path = "../upstream/base", package = "ironcalc_base" }
+edited = { path = "../edited/base", package = "ironcalc_base_edited" }
+bitcode = "0.6.9"
