@@ -2,7 +2,11 @@
 //! The mailbox moves by the transitions of `chan.rs`, the same ones the real code is tied to; the 2
 //! tasks move as the contracts in `hyper.rs` say (`upload_turn`, `answer_turn`).
 use crate::chan::*;
+use crate::hyper::*;
+use crate::oneshot;
+use crate::outside::*;
 use crate::waker::*;
+use std::task::Poll;
 use vstd::prelude::*;
 
 verus! {
@@ -127,6 +131,15 @@ pub open spec fn rx_drop_step(a: Mail, b: Mail) -> bool {
     ||| Mail::rx_drop_take(a, b)
 }
 
+/// Where the upload task is once its look into the mailbox ended.
+pub open spec fn after_look(looked: Last<()>) -> Upload {
+    match looked {
+        Last::Got(_) => Upload::Reset,
+        Last::Waiting(_) => Upload::Sending,
+        _ => Upload::NoNote,
+    }
+}
+
 /// Whose turn has come, in state `s`.
 pub open spec fn can(who: Who, s: Sys) -> bool {
     match who {
@@ -154,9 +167,7 @@ pub open spec fn step(who: Who, a: Sys, b: Sys) -> bool {
                 mail: b.mail,
                 // `upload_turn`
                 upload: match b.mail.rx {
-                    Rx::Idle(Last::Got(_)) => Upload::Reset,
-                    Rx::Idle(Last::Waiting(_)) => Upload::Sending,
-                    Rx::Idle(_) => Upload::NoNote,
+                    Rx::Idle(looked) => after_look(looked),
                     _ => Upload::Looking,
                 },
                 ..a
@@ -557,6 +568,50 @@ spec fn tell_next(m: Mail, called: Woken) -> Mail {
         Tx::Waking(n, w) => Mail { tx: Tx::Done(n), woken: Some(w), receipt: Some(called), ..m },
         Tx::Done(n) => m,
     }
+}
+
+// ---- the model allows all that the contracts of the real code allow ----
+
+/// However a turn of the upload task ends, the model has that step.
+pub proof fn upload_turns_are_modeled(a: Sys, looked: Last<()>, r: Poll<()>, pipe: PipeToSendStream)
+    requires
+        upload_turn(looked, r, pipe, ME),
+        a.upload == after_look(looked),
+    ensures
+        match a.upload {
+            Upload::Reset => r is Ready && pipe.reset() == Some(Reason::CANCEL),
+            Upload::Sending => step(Who::Send, a, Sys { upload: if r is Ready { Upload::Finished } else { Upload::Rest }, ..a }),
+            // from here on the model only says that no note will come
+            Upload::NoNote => looked is Canceled,
+            _ => false,
+        },
+{
+}
+
+/// However a turn of the answer task ends, the model has that step. `line` is the caller's line, and
+/// the model's `gave_up` says at least as much as `line.gone()`.
+pub proof fn answer_turns_are_modeled(a: Sys, pre: SendWhen, r: Poll<()>, post: SendWhen)
+    requires
+        pre.wf(),
+        answer_turn(pre, r, post, ME),
+        a.answer is Checking,
+        a.mail.tx is Idle,
+        post.gave_up@ matches Some(line) && line.gone() ==> a.gave_up,
+    ensures
+        match (r, post.gave_up@) {
+            // it sleeps
+            (Poll::Pending, _) => step(Who::Check, a, Sys { answer: Answer::Rest, ..a })
+                || step(Who::PutOff, a, Sys { answer: Answer::Rest, answer_queued: true, ..a }),
+            // the answer came: the sender is still unused, and Rust drops it
+            (Poll::Ready(_), None) => post.when.cancel_tx == pre.when.cancel_tx && {
+                let m = Mail { tx: Tx::Leaving(Note::Unsent), ..a.mail };
+                step(Who::Check, a, Sys { answer: Answer::Answered, mail: m, ..a })
+            },
+            // the caller gave up: `cancel` runs to its end, where the model has `Told`
+            (Poll::Ready(_), Some(_)) => step(Who::Check, a, Sys { answer: Answer::Telling, ..a })
+                && post.when.told(pre.when.cancel_tx->0.chan()),
+        },
+{
 }
 
 } // verus!

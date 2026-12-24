@@ -58,6 +58,10 @@ MUTANTS = [
      "gave_up: true, answer_queued: true,", "gave_up: true,"),
     ("liveness: the upload task may be stopped for ever", "live.rs",
      "!(who is PutOff) ==>\n", "!(who is PutOff) && !(who is Look) ==>\n"),
+    ("model: it forgets that the upload can end by itself", "live.rs",
+     " || b == (Sys { upload: Upload::Finished, ..a })", ""),
+    ("model: it forgets that the answer can come", "live.rs",
+     "                ||| b == Sys { answer: Answer::Answered, mail: b.mail, ..a } && Mail::tx_leave(a.mail, b.mail)\n", ""),
     ("liveness: Tokio may put the question off for ever", "live.rs",
      "!(who is PutOff) ==>\n", "!(who is PutOff) && !(who is Check) ==>\n"),
 ]

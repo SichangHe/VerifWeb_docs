@@ -19,12 +19,12 @@ kinds of change from the original (marked `VERUS:`)
 - `close`, `try_recv`, `is_terminated` and `poll_canceled` are not copied: Hyper's cancellation does not call them
 
 limits
-- the steps of `live.rs` are written by hand from `answer_turn` and `upload_turn`; Verus checks no link between them
+- `upload_turns_are_modeled` and `answer_turns_are_modeled` check that `live.rs` has a step for every end of a turn that the contracts of `hyper.rs` allow. By reading only: that it covers when the runtime starts turns, and that the caller's line and `gave_up` agree
 - `vstd`'s atomics are sequentially consistent; so are all of the original's
 - no panics, no shutdown of the runtime, no proof that h2 delivers the reset
 
 commands
-- `verus --crate-type=lib lib.rs`: 58 verified, 0 errors, 8 s (Verus 0.2026.11.13)
-- `python3 mutants.py VERUS`: 23 planted bugs, all rejected, 1 minute
+- `verus --crate-type=lib lib.rs`: 60 verified, 0 errors, 8 s (Verus 0.2026.11.13)
+- `python3 mutants.py VERUS`: 25 planted bugs, all rejected, 1 minute
 - `python3 same_code.py FOLDER_OF_FUTURES_CHANNEL VERUS RUSTC`: the machine code makes the same calls and atomic accesses in the same order
 - `late_answer.rs.txt`: the test that shows the case without a reset
