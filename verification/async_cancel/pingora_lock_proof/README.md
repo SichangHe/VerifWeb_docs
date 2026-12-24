@@ -23,7 +23,12 @@ kinds of change from the original (marked `VERUS:`)
 
 limits
 - the link between `live.rs` and `lock.rs`, and between `live.rs` and Tokio's semaphore, is by reading and by the test
-- `../SEMAPHORE_PROOF.md` proves for a copy of the semaphore that no permit is lost; that it wakes in order is trusted
+- what `live.rs` assumes of the semaphore is proven for a copy of Tokio 1.54.1 in the private repository `tokio-semaphore-verus` (its `SPEC.md`, `src/live.rs`); compared by reading on 2026-12-24
+  - order: `in_turn`, `nobody_overtakes`; permits: `none_lost_none_made`; waking: `wake_arrives`; a cancelled waiter hands on its permit: moves `DropStart`, `Unlink`, `Serve`
+  - its `everyone_is_served` also covers a waiter here, once the writer has called `add_permits(10)`. Its `users_make_room` holds: a waiter lacks a permit only while 10 readers have one, and each gives it back at once
+  - not its `everyone_is_served_simple`: that wants nobody to ask for more than the permits at the start, which are 0 here
+  - still trusted: its linked list, `SeqCst` instead of Tokio's orderings, a fair lock inside the semaphore, and that it and `live.rs` fit together
+  - Tokio 1.55.0, which `tests.rs.txt` ran with, differs in this file only in code for closed semaphores; nobody closes this one
 - `live.rs` treats as 1 step that the semaphore gives a permit and calls the waker. So it assumes that whoever adds a permit goes on to call the waker
 - Tokio may answer "not yet" to a task that has done a lot in 1 turn, and then wakes it again; assumed not to go on for ever
 - `Semaphore::new` is trusted to give each gate a semaphore of its own
