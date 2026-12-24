@@ -3,7 +3,59 @@
 
 🧑 Goal: "Make servo use single processes. To. Serve multiple browser tabs. And, formally verify that all the crucial parts are correctly isolated."
 
-Status: plan, written before any build or result. Later changes are listed under "Deviations", not edited in.
+Status: memory measured; compatibility runs in progress. The plan below (from "Questions" on) was committed before any result; changes to it are under "Deviations".
+
+## Results: memory
+Total memory of all Servo processes (PSS + swap) in MB: median (minimum-maximum) of 5 runs; +/- is against stock with one process.
+
+| 20 tabs | stock, one process | stock, multi-process | ours, split off | ours, split on |
+|---|---|---|---|---|
+| light pages, 20 sites | 322 (320-325) | 502 (499-504), **+56%** | 323 (319-326) | 325 (320-331) |
+| light pages, one site | 324 (321-326) | 499 (497-508), **+54%** | 322 (318-324) | 321 (317-328) |
+| heavy pages, 20 sites | 1244 (1238-1247) | 1786 (1778-1796), **+44%** | 1252 (1239-1255) | 1252 (1237-1264) |
+| heavy pages, one site | 1249 (1238-1255) | 1784 (1776-1793), **+43%** | 1252 (1243-1258) | 1250 (1244-1258) |
+| linked pages with a shared third-party frame | 1454 (1449-1454) | 1647 (1645-1650), **+13%** | 1455 (1450-1456) | 1506 (1500-1507), +4% |
+
+| MB per extra tab, (20 tabs - 1 tab) / 19 | stock, one process | stock, multi-process | ours, split off | ours, split on |
+|---|---|---|---|---|
+| light, 20 sites | 5.1 | 14.3 | 5.0 | 5.3 |
+| heavy, 20 sites | 49.6 | 77.2 | 49.9 | 50.0 |
+| linked | 64.5 | 73.7 | 64.4 | 67.1 |
+
+- [F] one process saves memory, and more with more tabs
+    - 20 separate tabs: 180 MB less with light pages, 543 MB less with heavy ones; put the other way, 30 to 36% below multi-process
+    - 1 tab: 7 MB (light), below the threshold; 16 MB (heavy), 5%, just above it
+- [F] our changes with the split off: no difference shown in any set or count (at most 9 MB, 2%)
+- [F] our changes with the split on, separate tabs: no difference shown (at most 9 MB, 1%)
+- [F] our changes with the split on, linked tabs: 52 MB more at 20 tabs, for 19 more script threads, so 2.7 MB per extra event loop
+    - ranges do not overlap, but 4% is below the 5% threshold set in advance, so it does not count as meaningful by that rule
+    - the percentage is understated: see the caveat on linked tabs
+- [F] processes and threads at 20 tabs
+
+| | stock, one process | stock, multi-process | ours, split off | ours, split on |
+|---|---|---|---|---|
+| separate tabs | 1 process, 132 threads | 21, 481 | 1, 132 | 1, 132 |
+| linked tabs | 1, 266 | 22, 633 | 1, 266 | 1, 285 |
+
+- [F] multi-process: private 446 and shared 56 MB (light), 1726 and 58 MB (heavy); one process: all private but about 1 MB
+- [F] the counts confirm the code reading: one process per separate tab, also for 20 tabs of one site; in the linked set the third-party frames of all 20 tabs share one process
+- [F] each content process holds about 16 MB with a light page, 67 MB with a heavy one; the main process also grows, by about 13 MB per heavy tab over a light one
+    - [I] probably images and display data held on both sides; not checked
+- [F] the compile-time feature `multiprocess` alone changes nothing measurable in single-process mode: 323 (318-327) without it against 322 (light), 1238 (1233-1240) against 1244 (heavy)
+- [F] multi-process was reliable: every tab loaded and stayed alive in all 25 runs, up to 20 tabs
+    - its sandbox was off. With `--sandbox` Servo does not start on this machine: its coordinating thread panics with "Permission denied" in the `gaol` library while creating a user namespace; Ubuntu's AppArmor setting that restricts these is on
+    - so a sandboxed multi-process Servo, the fair security comparison, is not measured
+
+### What this means
+One process for all tabs saves roughly a third of Servo's memory at 20 separate tabs (12% in the linked set), compared with Servo's own multi-process mode. Our isolation changes cost no measurable memory for separate tabs, with the split on or off; the split costs a few MB for each extra event loop when tabs that opened each other embed the same third party. The saving is not one against Chrome, and it gives up the operating system's separation between tabs.
+
+### Caveats
+- synthetic pages, headless, software rendering, no media support: absolute numbers do not transfer
+- about 125 to 130 MB of every total is file-backed, mostly the binary and the software renderer
+- linked tabs: under WebDriver servoshell opens every popup in its own window with its own renderer, about 60 MB each. All configurations carry this, so differences in MB hold, but percentages are too small
+- background tabs were loaded once and then left alone; no long browsing sessions
+- other jobs ran on the machine (load 2 to 35); PSS does not depend on it, but caches filled by timing could
+
 
 ## Questions
 1. How much memory does Servo save with all tabs in one process, against its own multi-process mode?
@@ -95,4 +147,9 @@ Procedure
 Drop load times first, then the 20-tab runs.
 
 ## Deviations
-none yet
+- both commits built with servoshell's feature group `default_base`: like the default but without media playback, as the GStreamer development files are missing here
+- profile: Servo's normal `release`, no debug info
+- memory cap 3 GB instead of 6, to be admitted sooner; highest use was 1.8 GB (60%), no process killed
+- the check without the `multiprocess` feature was interleaved with the other configurations
+- load times: not measured. Load fell below 8 at times, but other heavy jobs were running whenever checked
+- compatibility runs split into 16 fixed parts, the same for each configuration, as leftover popup windows filled the memory cap in a first attempt; that attempt was discarded before any comparison
