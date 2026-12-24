@@ -5,7 +5,7 @@
 
 🧑 Dec 10 (speech transcript): "The whole reason why we chose servo is you. We can use Rust. And ideally, the guarantee should be as strong as possible. As we can do them, of course. Ultimately, it depends."
 
-## What holds today (Dec 23)
+## What holds today (Dec 24)
 **If an attacker takes over a script thread, isolation does not hold.** Two independent reviews showed this. The holes from the first are fixed; several from the second are not. Such a thread can, among other things, read responses of other servers that it should only be able to embed, direct a user's clicks into another tab's page, and send forged form posts.
 
 Words used here:
@@ -18,8 +18,9 @@ Words used here:
 | | Statement |
 |---|---|
 | Proved | If the coordinator labels a channel with the right site, the access rule either refuses a request on it or picks the data of that (top-level site, site) only |
+| Proved | The coordinator's records of which channel may use which data are right, given the right site of each document. Closed pages get nothing more |
 | Tested | As long as no script thread is taken over: in 58 page tests, no site got another site's cookies or stored data. They cover cookies, HTTP cache, web storage, IndexedDB, Cache API, iframes, popups, redirects and sandboxed pages |
-| Not proved | that the coordinator labels correctly; that a message is turned into the right question for the rule; what the shared threads do after the answer |
+| Not proved | that the coordinator works out the right site of a document; that it hands each channel to the right thread; that no other code makes a second set of these records; that a message is turned into the right question for the rule; what the shared threads do after the answer |
 | Trusted | the JavaScript engine (C++), all unsafe code, the graphics stack |
 | Not covered | timing attacks; Chrome and Firefox use separate processes against those |
 
@@ -31,9 +32,10 @@ Exceptions:
 What this adds for ordinary pages: Servo already kept one origin from reading another's data. New is that a site embedded in two different sites gets separate data in each, so it cannot follow a user across them.
 
 ## Where things are
-The code is on branch `oak-1proc-iso` of the fork `SichangHe/servo--servo`. The access rules are one file, `components/shared/isolation_core/lib.rs`. Servo runs it and Verus checks it: 100 verified, 0 errors. 159 deliberately weakened copies all fail (`sanity_core.sh`).
+The code is on branch `oak-1proc-iso` of the fork `SichangHe/servo--servo`. The access rules are one file, `components/shared/isolation_core/lib.rs`. Servo runs it and Verus checks it: 164 verified, 0 errors. 224 deliberately weakened copies all fail (`sanity_core.sh`).
 
 - `review_fixes.md`: what the first review found, the fixes, and the latest check results
+- `grant_records.md`: the proof about the coordinator's records, and what it assumes
 - `script_senders.md`: every other channel of a script thread, and what is open there
 - `constellation_messages.md`: how the coordinator checks who sent a message
 - `redirects.md`: how a redirected page gets the thread and data of its final site
