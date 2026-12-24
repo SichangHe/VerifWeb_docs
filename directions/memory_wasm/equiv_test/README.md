@@ -34,4 +34,14 @@ Writing the statement and comparing showed 5 differences between the original an
 
 ## What this does not show
 - We knew this module and our storage forms came from it, so nothing about other apps.
-- An agent wrote the statement and the code that maps real values to it. Another agent is attacking exactly that.
+- An agent wrote the statement and the code that maps real values to it. See the attack below.
+
+## Attack: can a wrong change get accepted? Yes, with the checks we had
+A second agent got [15 noticeable changes](attack/ATTACK.md) past `new/verify.sh`. Only 1 needs bad intent; the rest are plausible mistakes. Two kinds matter most:
+- **Code without a proof is part of the module:** iterators, `clone`, `==`, loading. A mistake there passes.
+- **The proving agent owns too much:** it could drop a theorem, add an assumption, or write a translation that forgets information.
+
+The repair: a small [checker](attack/check.py) that freezes what a person reviewed and bans risky constructs, and one frozen file for all public code that is not proven.
+- It stops 14 of the 15. The honest version still passes, after a small change (`attack/facade_fix.patch`).
+- **Still open:** the bytes of saved files (only a test guards them), and crashes or output through library calls that are not on the banned list.
+- A person still reads and trusts about 1,070 lines, against about 1,700 lines of code in the module. That is a weak point: the proof saves little reading for a module this small.

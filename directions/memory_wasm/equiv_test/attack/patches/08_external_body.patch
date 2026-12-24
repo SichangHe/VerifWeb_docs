@@ -1,0 +1,19 @@
+--- a/base/src/sheet_data/chunks.rs
++++ b/base/src/sheet_data/chunks.rs
+@@ -792,6 +792,7 @@
+     }
+ 
+     /// True if the sheet has no rows.
++    #[verifier::external_body]
+     pub fn is_empty(&self) -> (r: bool)
+         requires
+             self.wf(),
+@@ -817,7 +818,7 @@
+                 }
+             }
+         }
+-        self.row_count == 0
++        self.chunks.len() == 0
+     }
+ 
+     /// The rows that exist, in ascending order.

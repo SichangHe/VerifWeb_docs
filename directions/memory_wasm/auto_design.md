@@ -30,7 +30,7 @@ Verus checks proofs, but the agent could still prove a statement that says too l
 - **Limits of Verus itself** (its feature list, checked by dirs_memory): hand-written `Drop` and `Debug` are not supported, iterators only partly. So these are trusted, tested or left out, and the report must say which.
 - **What is claimed then:** the same behavior, except for a short printed list of observations and inputs that a person accepts.
 
-None of this is built yet.
+**Tried on one module (Dec 24):** by hand, without a general tool. An attacker got 15 wrong changes accepted; a small checker now stops 14 ([result](equiv_test/README.md)). So the statement, the theorems, the translation of values, the assumptions and all unproven public code must be frozen, not only the statement.
 
 ## Why not one of the two alone
 - a proof per app only: nothing learned on one app helps the next

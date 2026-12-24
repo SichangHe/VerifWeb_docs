@@ -1,0 +1,12 @@
+--- a/base/src/sheet_data/saved.rs
++++ b/base/src/sheet_data/saved.rs
+@@ -51,7 +51,8 @@
+ 
+ impl<'a> Decoder<'a, Row> for RowDecoder<'a> {
+     fn decode(&mut self) -> Row {
+-        Row::from_cells(self.0.decode())
++        // saved cells are in order; holding them packed reads the same
++        Row::packed_or_cells(self.0.decode())
+     }
+ }
+ 

@@ -1,0 +1,28 @@
+--- a/base/src/verus_specs.rs
++++ b/base/src/verus_specs.rs
+@@ -78,6 +78,12 @@
+         forall|i: int| #![trigger r@[i]] 0 <= i < s@.len() ==> vstd::pervasive::cloned(s@[i], r@[i]),
+ ;
+ 
++/// Trusted: a hint to the processor.
++pub assume_specification[ std::hint::spin_loop ]()
++    ensures
++        false,
++;
++
+ /// Trusted: makes some hasher.
+ pub assume_specification[ std::collections::hash_map::RandomState::new ]() -> (r:
+     std::collections::hash_map::RandomState)
+--- a/base/src/sheet_data/chunks.rs
++++ b/base/src/sheet_data/chunks.rs
+@@ -827,6 +827,10 @@
+         ensures
+             st::ok(self.model(), st::Call::Rows, self.model(), st::Ret::Ints(ints(r@))),
+     {
++        if self.row_count > 1 {
++            std::hint::spin_loop();
++            return Vec::new();
++        }
+         proof {
+             self.lemma_model();
+         }

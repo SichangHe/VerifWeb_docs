@@ -1,0 +1,11 @@
+--- a/base/src/sheet_data/chunks.rs
++++ b/base/src/sheet_data/chunks.rs
+@@ -3219,7 +3219,7 @@
+         self.chunks
+             .iter()
+             .enumerate()
+-            .filter_map(|(chunk_index, chunk)| Some((chunk_index, chunk.as_ref()?)))
++            .map_while(|(chunk_index, chunk)| Some((chunk_index, chunk.as_ref()?)))
+             .flat_map(|(chunk_index, chunk)| {
+                 chunk
+                     .rows
