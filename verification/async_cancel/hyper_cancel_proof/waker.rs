@@ -14,9 +14,13 @@ pub uninterp spec fn task(w: Waker) -> int;
 /// The task that is being polled.
 pub uninterp spec fn current(cx: Context<'_>) -> int;
 
+/// Each right and each permission below has such a field. It is not `Copy`, and private to this file, so nobody else can declare any of them to be `Copy`.
+#[verifier::external_body]
+struct Once;
+
 /// Proof that `wake` was called on a waker of `task()`.
 #[verifier::external_body]
-pub tracked struct Woken {}
+pub tracked struct Woken { once: Once }
 
 impl Woken {
     pub uninterp spec fn task(&self) -> int;

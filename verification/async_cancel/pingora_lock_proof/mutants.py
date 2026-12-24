@@ -94,6 +94,7 @@ MUTANTS = [
      "        (LockStatus::AgeTimeout, Ghost(outcome), Tracked(waited), heard)\n"),
     ("an assumption under another name, and `unlock` adds no permits", "lock.rs", "add_permits(10,", "add_permits(0,",
      ("lock.rs", ADD.replace("(10,", "(0,"), "        proof { verus_builtin::assume_(false); }\n" + ADD.replace("(10,", "(0,"))),
+    ("makes the proof of held permits `Copy`", "lock.rs", "} // verus!\n", "impl Clone for crate::outside::Holding {\n    fn clone(&self) -> Self { *self }\n}\nimpl Copy for crate::outside::Holding {}\n} // verus!\n"),
     ("an assumption with a comment inside, and `unlock` adds no permits", "lock.rs", "add_permits(10,", "add_permits(0,",
      ("lock.rs", ADD.replace("(10,", "(0,"), "        proof { assume // (\n (false); }\n" + ADD.replace("(10,", "(0,"))),
     ("code outside `verus!` runs when a reader is dropped", "lock.rs", "} // verus!\n",
@@ -131,6 +132,7 @@ def check(mutant):
     res = re.search(r"results:: (\d+) verified, (\d+) errors", text)
     faked = "expression has mode spec, expected mode proof" in text  # a proof was made up
     faked = faked or "loop must have a `decreases` clause" in text  # Verus refuses a loop that may not end
+    faked = faked or "Copy` cannot be implemented" in text  # a right cannot be copied
     verdict = "rejected" if faked else "NOT CHECKED" if not res else "accepted" if res[2] == "0" and out.returncode == 0 else "rejected"
     why = re.findall(r"^error: (?!aborting)(.*)\n +--> (\w+\.rs):", text, re.M)
     return f"{verdict:12}{name}" + "".join(f"\n{'':14}{f}: {e}" for e, f in dict.fromkeys(why))

@@ -112,6 +112,7 @@ MUTANTS = [
     ("code outside `verus!` resets the stream when the upload task is dropped", "hyper.rs", "} // verus!\n",
      "} // verus!\nimpl Drop for PipeMap {\n    fn drop(&mut self) { self.pipe.send_reset(Reason::CANCEL); }\n}\n"),
     ("an assumption under another name", "hyper.rs", TOP, "        proof { verus_builtin::assume_(false); }\n" + TOP),
+    ("makes the proof of an answer `Copy`", "hyper.rs", "} // verus!\n", "impl Clone for crate::outside::Delivered {\n    fn clone(&self) -> Self { *self }\n}\nimpl Copy for crate::outside::Delivered {}\n} // verus!\n"),
     ("an assumption with a comment inside", "hyper.rs", TOP, "        proof { assume/**/(false); }\n" + TOP),
 ]
 
@@ -146,6 +147,7 @@ def check(mutant):
     text = out.stdout + out.stderr
     res = re.search(r"results:: (\d+) verified, (\d+) errors", text)
     faked = "expression has mode spec, expected mode proof" in text  # a proof was made up
+    faked = faked or "Copy` cannot be implemented" in text  # a right cannot be copied
     verdict = "rejected" if faked else "NOT CHECKED" if not res else "accepted" if res[2] == "0" and out.returncode == 0 else "rejected"
     why = re.findall(r"^error: (?!aborting)(.*)\n +--> (\w+\.rs):", text, re.M)
     return f"{verdict:12}{name}" + "".join(f"\n{'':14}{f}: {e}" for e, f in dict.fromkeys(why))

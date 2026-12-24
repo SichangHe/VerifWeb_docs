@@ -72,9 +72,13 @@ impl Semaphore {
     { unimplemented!() }
 }
 
+/// Each right and each permission below has such a field. It is not `Copy`, and private to this file, so nobody else can declare any of them to be `Copy`.
+#[verifier::external_body]
+struct Once;
+
 /// Proof that `add_permits(n)` was called on the semaphore of this gate.
 #[verifier::external_body]
-pub tracked struct Added {}
+pub tracked struct Added { once: Once }
 
 impl Added {
     pub uninterp spec fn gate(&self) -> InstanceId;
@@ -94,7 +98,7 @@ impl Permit {
 /// How many permits a request holds. Proof only. Verified code can neither make nor copy one, and
 /// only `timeout_acquire` and `give_back` change it.
 #[verifier::external_body]
-pub tracked struct Holding {}
+pub tracked struct Holding { once: Once }
 
 impl Holding {
     pub uninterp spec fn permits(&self) -> int;

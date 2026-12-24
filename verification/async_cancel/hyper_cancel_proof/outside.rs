@@ -118,9 +118,13 @@ impl Callback {
     { unimplemented!() }
 }
 
+/// Each right and each permission below has such a field. It is not `Copy`, and private to this file, so nobody else can declare any of them to be `Copy`.
+#[verifier::external_body]
+struct Once;
+
 /// Proof that `send` was called on the line `line()` with `val()`.
 #[verifier::external_body]
-pub tracked struct Delivered {}
+pub tracked struct Delivered { once: Once }
 
 impl Delivered {
     pub uninterp spec fn line(&self) -> Callback;
