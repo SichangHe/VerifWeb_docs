@@ -370,7 +370,7 @@ run "GRANT a pipeline id is taken again" "        if self.used.contains(&scope) 
             || !self.loop_admits" "        if self.used.contains(&scope)
             || !self.loop_admits"
 run "GRANT event loop not asked whether it admits the document" "            || !self.loop_admits(event_loop, private, &top, &site) { return None; }" "            || false { return None; }"
-run "GRANT grant for the top-level site instead of the frame's" "let grant = ScopeGrant { scope, top: copy_site(&top), site: copy_site(&site) };" "let grant = ScopeGrant { scope, top: copy_site(&top), site: copy_site(&top) };"
+run "GRANT grant for the top-level site instead of the frame's" "let grant = ScopeGrant { scope, private, top: copy_site(&top), site: copy_site(&site) };" "let grant = ScopeGrant { scope, private, top: copy_site(&top), site: copy_site(&top) };"
 run "GRANT new scope not remembered" "            self.loops.insert(el, record);
         }
         self.used.insert(scope);" "            self.loops.insert(el, record);
@@ -413,7 +413,7 @@ run "GRANT worker scope not remembered" "        let private = record.private;
 run "GRANT worker takes a used scope" "        let Some(record) = self.pipelines.get(&pipeline) else { return None };
         if self.used.contains(&scope) { return None; }" "        let Some(record) = self.pipelines.get(&pipeline) else { return None };"
 run "GRANT service workers from private browsing" "if record.private || self.used.contains(&workers) { return None; }" "if self.used.contains(&workers) { return None; }"
-run "GRANT service workers get the page around the document" "scope: workers, top: copy_site(&record.site)" "scope: workers, top: copy_site(&record.top)"
+run "GRANT service workers get the page around the document" "scope: workers, private: false, top: copy_site(&record.site)" "scope: workers, private: false, top: copy_site(&record.top)"
 run "GRANT event loop id used twice" "if self.used.contains(&event_loop) || self.senders.namespace_exists(namespace) { return None; }" "if self.senders.namespace_exists(namespace) { return None; }"
 run "GRANT namespace used twice" "if self.used.contains(&event_loop) || self.senders.namespace_exists(namespace) { return None; }" "if self.used.contains(&event_loop) { return None; }"
 run "GRANT event loop id not remembered" "        self.used.insert(event_loop);
@@ -446,7 +446,14 @@ run "GRANT closed pipeline speaks for any site" "                    source.gran
 run "GRANT popup does not name the webview of its opener" "        if let Some(webview) = self.opener_webview {
 " "        if let Some(webview) = Some(self.webview) {
 "
-run "GRANT own channels get the site" "let grant = ScopeGrant { scope: self.event_loop, top: None, site: None };" "let grant = ScopeGrant { scope: self.grant.scope, top: None, site: None };"
+run "GRANT channels of the event loop's kind of browsing" "let grant = ScopeGrant { scope, private, top: copy_site(&top), site: copy_site(&site) };" "let loop_private = match self.loops.get(&event_loop) { Some(record) => record.private, None => private };
+        let grant = ScopeGrant { scope, private: loop_private, top: copy_site(&top), site: copy_site(&site) };"
+run "GRANT event loop's own channels always public" "Some(ScopeGrant { scope: event_loop, private, top: None, site: None })" "Some(ScopeGrant { scope: event_loop, private: false, top: None, site: None })"
+run "GRANT popup channels always public" "scope: record.scope, private, top" "scope: record.scope, private: false, top"
+run "GRANT worker channels always public" "Some(ScopeGrant { scope, private, top, site })" "Some(ScopeGrant { scope, private: false, top, site })"
+run "GRANT service worker channels private" "scope: workers, private: false, top" "scope: workers, private: true, top"
+run "GRANT copied grant always public" "            private: self.grant.private," "            private: false,"
+run "GRANT channels for any event loop" "if self.event_loop.eq(&event_loop) { Some(&self.grant) } else { None }" "Some(&self.grant)"
 run "GRANT plan ignores the author" "            Some(author) => DocumentContent::Authored(author.site),
             None => DocumentContent::Requested,
         };
@@ -466,7 +473,7 @@ run "GRANT spec: binding not remembered" "                binding: loop_bind_spe
 run "GRANT spec: closing frees the ids" "senders: self.senders.forgotten(sender), loops: self.loops.remove(sender), ..self" "senders: self.senders.forgotten(sender), loops: self.loops.remove(sender), used: self.used.remove(sender), ..self"
 run "GRANT spec: closing a pipeline frees its scope" "LedgerView { pipelines: self.pipelines.remove(pipeline), ..self }" "LedgerView { pipelines: self.pipelines.remove(pipeline), used: self.used.remove(self.pipelines[pipeline].scope), ..self }"
 run "GRANT spec: popup of a third-party document allowed" "(self.pipelines[opener].private, self.pipelines[opener].site, self.pipelines[opener].site)" "(self.pipelines[opener].private, self.pipelines[opener].top, self.pipelines[opener].site)"
-run "GRANT spec: grant is for the site of the page" "seq![Issued { holder, scope, partition: self.place(plan) }," "seq![Issued { holder, scope, partition: (self.place(plan).0, self.place(plan).1, self.place(plan).1) },"
+run "GRANT spec: grant is for the site of the page" "seq![Issued { holder, scope, partition: self.place(plan) }]" "seq![Issued { holder, scope, partition: (self.place(plan).0, self.place(plan).1, self.place(plan).1) }]"
 run "GRANT spec: event loop's own channels get a site" "partition: (private, None, None) }
     }" "partition: (private, None, self.pipelines[arbitrary()].site) }
     }"
@@ -475,12 +482,14 @@ run "GRANT theorem: messages with grants that were not issued" "        steps_ar
 run "GRANT theorem: plans that no navigation leads to" "    step is Open ==> step->Open_plan.wf()" "    true"
 run "GRANT theorem: scope of an open document counts as closed" "    &&& forall|p: P| #[trigger] s.pipelines.contains_key(p) ==> s.pipelines[p].scope != scope
 " ""
-run "GRANT theorem: scope of an open event loop counts as closed" "    &&& s.used.contains(scope) && !s.loops.contains_key(scope)
-" "    &&& s.used.contains(scope)
-"
-run "GRANT theorem: scope that was never used counts as closed" "    &&& s.used.contains(scope) && !s.loops.contains_key(scope)
-" "    &&& !s.loops.contains_key(scope)
-"
+run "GRANT theorem: scope that was never used counts as closed" "    &&& s.used.contains(scope)
+    &&& forall|p: P|" "    &&& forall|p: P|"
+run "GRANT spec: initial document with a scope that nobody issued" "        PipelineRecord { webview, parent, document: blank_document" "        PipelineRecord { webview, parent, scope: arbitrary(), document: blank_document"
+run "GRANT spec: frame of a closed page is top-level" "if self.pipelines.contains_key(parent) { self.pipelines[parent].top } else { None }" "if self.pipelines.contains_key(parent) { self.pipelines[parent].top } else { site }"
+run "GRANT spec: closed pipeline opens again" "        !self.pipelines.contains_key(pipeline) && !self.senders.homes.contains_key(pipeline)" "        !self.pipelines.contains_key(pipeline)"
+run "GRANT theorem: closed pipeline whose event loop closes, too" "        forall|i: int| 0 <= i < after.len() ==>
+            #[trigger] after[i] != (LedgerStep::CloseSender { sender: ledger_run(split, before).pipelines[p].event_loop }),
+" ""
 wait
 for i in $(seq $N); do cat $T/$i.out; done | tee $T/all
 echo "$(grep -c ^killed: $T/all) killed, $(grep -c ^SURVIVED: $T/all) survived, $(grep -cE '^(BAD|FAILED|[A-Z]\w*Error)' $T/all) unusable, of $((N-1)) variants"

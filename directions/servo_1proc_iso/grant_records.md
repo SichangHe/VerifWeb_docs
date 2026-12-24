@@ -10,38 +10,41 @@ Sanity script: `sanity_core.sh` here (`GRANT` variants).
 - it is now one verified state machine, `GrantLedger`. The constellation has no other record of who may act for which site
 
 ## Design
-- `GrantLedger` holds all event loops, workers, pipelines, their scopes, partitions and documents, and every id ever used. All fields are private
+- `GrantLedger` holds all event loops, workers, pipelines, their scopes, partitions and documents. All fields are private
+    - it remembers every id of an event loop, a manager of workers or a scope, also after closing. Ids of pipelines are remembered only until their event loop closes
     - it contains `ScriptSenders`, the `LoopBinding` of each event loop and the `DocumentSite` of each pipeline, which were kept apart before
 - an operation per event: `add_loop`, `add_workers`, `add_service_workers`, `add_namespace`, `add_client`, `open`, `open_child` (iframe), `open_popup`, `open_worker`, `close_pipeline`, `close_sender`
     - a refused one changes nothing and returns no grant
-- grants are values that only the ledger makes (`ScopeGrant`, `WebviewGrant`: private fields)
-    - messages to the network and storage threads carry these values, so a grant that was not issued cannot be written; a doc test checks that it does not compile
+- grants are values that only a ledger makes (`ScopeGrant`, `WebviewGrant`: private fields). They say the scope, private browsing, top-level site and site
+    - messages to the network and storage threads carry these values, so code outside `isolation_core` cannot write one down itself; a doc test checks that it does not compile. It can still get one from a second ledger or by deserializing, see "Still assumed"
     - `ResourceThreads::granted` and `StorageThreads::granted` send the grant and return the channel of that scope. The functions that took any site are gone
-    - gap: the types can be deserialized, which multiprocess mode needs. Nobody does so on purpose
-- `DocumentPlan`: the site of a document, worked out before its event loop is chosen. For a redirect it can only be made from the pipeline that the navigation was in (`plan_move`), with the same parent
+    - one function, `threads_for_grant`, chooses the public or private threads for every grant, from the grant itself
+    - `PipelineGrant::scope_for(event loop)` is the only way to the scope of a pipeline's grant, and gives nothing for another event loop
+    - event loops' own channels are granted no partition and no webview: nothing uses them for storage. Session storage is cloned for a popup on the channels of the popup's document
+- `DocumentPlan`: the site of a document, worked out before its event loop is chosen. For a redirect the constellation takes it from the pipeline that the navigation was in (`plan_move`), with the same parent. That it does not call `DocumentPlan::load` there instead is by reading
 - `AuthorSite`: the site of the document that wrote another one. Only `GrantLedger::author` makes one with a site
 - messages from script are compared with the sites in the ledger; what the constellation passes for them is ignored (`GrantLedger::admits`)
 
-## Proved (165 verified, 0 errors; 100 before, same `lib.rs` built by cargo; no `assume`, `admit` or `external_body`)
+## Proved (164 verified, 0 errors; 100 before, same `lib.rs` built by cargo; no `assume`, `admit` or `external_body`)
 Over any sequence of operations, in any order, also refused ones:
 - `lemma_scope_keeps_its_partition`: one scope is only ever given one (private browsing, top-level site, site), also event loops' own channels and workers, and also after closing
-- `lemma_grant_is_for_the_document`: what is issued for a pipeline is for the site of the document that it is opened for; its top-level site is that of the document around it, or its own if it is a top-level one; a popup gets the site of its opener
+- `lemma_grant_is_for_the_document`: what is issued for a pipeline is for the site of the document that it is opened for; its top-level site is that of the document around it, or opaque if that is closed already, or its own if it is a top-level one; a popup gets the site of its opener
 - `lemma_pipeline_record_matches_document`: for every open pipeline
-    - the record equals what was issued for its scope
+    - its scope and partition were issued, to its event loop, for this document or for the one whose channels it shares, and nothing else was ever issued for that scope
     - any URL that its event loop may claim, after any redirects, is of the granted site, or the grant is opaque, or the URL has no site
     - only its event loop can send messages as this document
-- `lemma_closing_closes_scope`, `lemma_closed_scope_gets_nothing`: after the last document of a scope, or an event loop, is closed, nothing is ever issued for that scope again
+- `lemma_closing_closes_scope`, `lemma_closed_scope_gets_nothing`: after the last document of a scope is closed, nothing is ever issued for that scope again. The scope of an event loop's own channels is granted once, when it is made
     - a popup with the setting on shares the scope of its opener, so that scope is open until both are closed
-- `lemma_closed_pipeline_gets_nothing`: nothing is issued in the name of a closed pipeline while its event loop lives
+- `lemma_closed_pipeline_gets_nothing`: after an open pipeline is closed, whatever operations follow, nothing is issued in its name and it does not open again, as long as its event loop is not closed
 - `lemma_event_loop_keeps_one_partition` (split setting on): all pipeline channels that one event loop is ever given are of one partition, also those of closed pipelines
 - `lemma_threads_hold_what_was_issued`: whatever partition the network and web storage threads have for a scope is the issued one, however late, repeated or lost the messages are
     - so "the grant message arrives first" is no longer needed for isolation. If it is late, requests are refused
 - `lemma_event_loop_reaches_one_partition` (split setting on): these together. Whatever an event loop sends on any of its pipeline channels goes to one partition, or to an opaque one of that very scope. Assumes nothing about the grants
-- the code of each operation does exactly what its specification says, and returns exactly the grants that the specification calls issued
+- the code of each operation does exactly what its specification says, and returns exactly the grants that the specification calls issued, including whether they are for private browsing
 
 With the split setting off (the default), one event loop can still hold several partitions of its site. The other theorems hold then, too.
 
-Weakened variants: all 215 fail as they must (159 older ones, 56 new `GRANT` ones), each by a changed line of verified code or, for `spec:` and `theorem:`, by a theorem that no longer holds
+Weakened variants: all 224 fail as they must (159 older ones, 65 `GRANT` ones), each by a changed line of verified code or, for `spec:` and `theorem:`, by a theorem that no longer holds
 
 ## Still assumed
 About the inputs of the ledger
@@ -51,8 +54,10 @@ About the inputs of the ledger
     - that it calls `close_pipeline` and `close_sender` when these end. If it does not, records stay, but no wrong grant follows
 - the URL and the "may read files" flag sent along with a network grant are those of the document. The site is proved, these two are passed through
 After the ledger
-- the channels made from a grant are sent to `grant.event_loop()`. One function makes them, and its two callers send them there [by reading]
-- public or private threads are chosen by `grant.is_private()` [by reading]
+- the channels made from a grant are sent to the event loop that `granted_threads` was called with. It refuses if the grant is for another one; that its two callers then send them there is by reading
+- `threads_for_grant` gives the private threads for private grants, else the public ones [by reading, one `if`]
+- there is only one ledger. `GrantLedger::new` is public, so other code in the process could make a second one and issue grants with it. Only the constellation and tests call it [by reading]
+- nobody deserializes a grant from made-up bytes. The types can be deserialized, which multiprocess mode needs
 - senders are stamped with the scope they were made for (`scoped_to`)
 - shared workers get the channels of the scope issued for them. Which documents share a worker is decided by plain Rust, from the partition in the ledger
 As before
@@ -61,20 +66,23 @@ As before
 - one address space: a compromise that reads or writes arbitrary memory is not contained
 
 ## Changes in behavior
-- popups and shared workers take "private browsing" from the pipeline, not from its event loop. These can differ only with the setting off, for a private iframe in a normal page
+- popups and shared workers take "private browsing" from the pipeline, not from its event loop. These can differ only with the setting off, in both directions: a private pipeline in an event loop made for a public one, or the reverse
 - `storage` events and broadcasts compare the same record
 - an event loop whose channel is closed (it crashed) gets no new documents; a new one is made. Before, sending to it failed
+    - only once all copies of its sender are gone. Its dedicated workers hold copies, so until they end it can still be chosen, as before
 - the initial document of an iframe keeps the partition it was given, instead of looking it up through its parents each time
 - a pipeline that could not be started no longer leaves a record behind
-- cost: one id of 4 bytes, in a hash set, is kept for every pipeline, worker and event loop ever made
+- if the sender of a new shared worker manager cannot be made, nothing is recorded
+- cost: one id of 4 bytes, in a hash set, is kept for every event loop, manager of workers, and scope ever made: one per pipeline with its own channels, and one per `new SharedWorker()`, also if that worker runs already
 
 ## Tests
-All on commit fe0ff10cc
-- Verus: 165 verified, 0 errors. Weakened variants: 215 of 215 fail
+All on commit bd54bbb44, after the fixes from an independent review of fe0ff10cc
+- Verus: 164 verified, 0 errors. Weakened variants: 224 of 224 fail
 - `servo-isolation-core`: 20 unit tests, 3 doc tests (grants cannot be made or changed outside) pass
 - `servo-storage`: 15 + 26 pass. `servo-net`: 410 pass, 1 fails: `filemanager_thread::test_filemanager`, known to fail in full runs
 - `cargo check -p servo` passes
 - `site_isolation` page tests: 58 of 58 pass, with the split setting on and off
+- no page test covers private browsing or a crashed event loop
 - not run: WPT, multiprocess mode, memory and speed
 - logs: `data/servo_1proc_iso/grant_records_logs`
 
