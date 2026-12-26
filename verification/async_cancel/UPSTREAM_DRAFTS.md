@@ -1,7 +1,14 @@
 # Upstream report drafts
 (authored by agents unless marked 🧑)
 
-Drafts for human review, 2026-11-19. Nothing here has been posted or sent. Each draft is the text to paste; the test code is copied from files in this directory.
+Status on 2026-12-26: nothing here has been posted, and agents should post none of it as it stands.
+
+- 1, Tokio permit leak: already fixed in Tokio 1.55.0.
+- 2, Tokio loom test: a new test, not a bug report. Look at Tokio's closed PR #8179 (similar loom tests) first.
+- 3, Pingora: the bug is still on master (`cdf55a0`, read in the code), but issue #931 and PRs #948 and #1037 already report and fix it, and another reader has confirmed it on #948. One more comment adds nothing.
+- 4, Hyper: Hyper's `docs/AI_POLICY.md` says that issues and comments must be written by a human, and that saying "I am an agent" does not change this. The same holds for the early-answer case in `hyper_cancel_proof/late_answer.rs.txt`.
+
+Drafts for human review, 2026-11-19. Each draft is the text to paste; the test code is copied from files in this directory.
 
 ## 1. Tokio issue: batch semaphore leaks a permit when `close` races a re-poll
 
