@@ -15,3 +15,7 @@ More:
 - [Deadlines and latency bounds](directions/verus_learning_1219/deadlines/review.md): what verified systems can promise about time
 - [ReFlex and Holt](directions/verus_learning_1219/papers/README.md): 2 papers in which coding agents prove real distributed systems correct
 - [Web atoms](literature/web_atoms.md): a research idea about URLs that change together
+
+## License
+
+[Universal Permissive License 1.0](LICENSE). Quoted passages from papers and code belong to their authors and keep their own terms.
