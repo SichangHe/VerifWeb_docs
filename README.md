@@ -31,6 +31,19 @@ Studies with code, proofs and measurements. Each says what is proven or measured
     - [is the smaller cell store the same as the original?](directions/memory_wasm/equiv_test/README.md)
     - [space-saving containers, proven once](directions/memory_wasm/proven_containers/README.md)
 
+## Which directions we looked at
+
+Surveys from late 2026 on what in web and distributed systems is worth verifying. Most were written by AI agents from web searches, often from abstracts or summaries: re-check a quote before you cite it.
+
+- Overviews: [merged list of candidates](directions/candidates_2026-11.md) with its [prior work](directions/prior_work_2026-11.md); [web, sync, identity and desktop](directions/candidate_directions/d.md); [a second round](directions/breadth2/REPORT.md); [where verification at scale could matter](directions/fv_at_scale/REPORT.md); [Rust infrastructure](directions/rust_targets_1119.md)
+- Distributed protocols: [Rust implementations other than Raft](directions/distributed_protocols.md), [replicated state](directions/replicated_state_targets.md), [group chats that diverge](directions/group_state_bugs.md), [papers on proofs of consensus, gossip, leases and transactions](directions/consensus_verification_literature)
+- Merging and sync: [a verified merge library](directions/verified_merge_lib.md), [CRDT prior work](directions/crdt_verification_prior_work/REPORT.md), [bugs](directions/crdt_sync_bugs/REPORT.md) and [use](directions/crdt_adoption/REPORT.md), [making Git merges fit agents](directions/agent_git_merge.md)
+- Browsers and JavaScript: [a verified JS engine](directions/verified_js_engine/REPORT.md), [JS semantics](directions/js_semantics/REPORT.md), [bundler security](directions/js_bundler_security_1119.md), [isolation inside 1 process](directions/in_process_isolation_prior_work/REPORT.md), [checking code at load time](directions/load_time_verification/REPORT.md)
+- Sign-in: [why some tabs get signed out, and how big the problem is](directions/sso_prior_work/REPORT.md), [sign-out consistency](directions/sso_consistency/REPORT.md), [Shibboleth](directions/shibboleth/REPORT.md)
+- Web agents: [does an agent do only what it may?](directions/web_agent_authorization.md), [headless browsers for agents](directions/headless_agent_browsers/REPORT.md), [security of agents that use browsers](directions/agent_browser_security/REPORT.md)
+- Standards: [finding mistakes by verifying them](directions/verify_standards.md), [sharing proofs between implementations](directions/shared_standard_proofs.md)
+- [All folders](directions)
+
 ## License
 
 [Universal Permissive License 1.0](LICENSE) for our own text and code. Some patches and proofs contain code of others under its own license: [list](THIRD_PARTY.md). Quoted passages from papers and code belong to their authors and keep their own terms.
