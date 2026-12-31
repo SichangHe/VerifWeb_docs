@@ -23,7 +23,7 @@ Studies with code, proofs and measurements. Each says what is proven or measured
 - [Async cancellation](verification/async_cancel/REPORT.md): what goes wrong when a Rust future is dropped halfway, and proofs about copies and compiler output of Pingora, Tokio and Hyper code
 - [Bounded memory](verification/bounded_memory/REPORT.md): a proof that 1 buffer of quinn-proto stays within its limit whatever the peer sends
 - [One varint specification, 2 implementations](verification/shared_varint/REPORT.md): the same QUIC integer specification proved against quinn-proto and quiche
-- [Programs that never get stuck](verification/never_stuck_programs/README.md): just started: can we prove, at low cost, that async Rust programs keep going on the Lion runtime?
+- [Liveness of async Rust programs](verification/never_stuck_programs/README.md): just started: can we prove, at low cost, that programs on the Lion runtime never get stuck?
 - [Raft membership changes](verification/raft_membership/REPORT.md): a proof about the quorum code of openraft, transliterated by hand
 - [Verified web backend](directions/verified_backend/README.md): which parts a verified Rust web server needs, with [a verified routing and access gate](verification/app_layer/README.md)
 - Smaller memory use of web apps, with proof that behavior stays the same:

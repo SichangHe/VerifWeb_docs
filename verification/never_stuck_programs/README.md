@@ -1,7 +1,9 @@
-# Programs that never get stuck
+# Liveness of async Rust programs: they never get stuck
 (authored by agents)
 
-Goal: prove that real async Rust programs never get stuck, and find out whether that is cheap enough for daily use. The programs run on [Lion](https://github.com/SichangHe/stonysystems--lion), an async runtime with a machine-checked proof that each task finishes, under assumptions about the program and the operating system. "Stuck" means inside 1 process: a deadlock, a lost wake, or a task that never gets its turn.
+Goal: prove **liveness** of real async Rust programs, and find out whether that is cheap enough for daily use. The programs run on [Lion](https://github.com/SichangHe/stonysystems--lion), an async runtime with a machine-checked proof that each task finishes, under assumptions about the program and the operating system.
+
+Liveness means that something good happens in the end: here, that each task that waits goes on, and finishes. We say "never gets stuck" for short. That covers a deadlock, a lost wake, and a task that never gets its turn, all inside 1 process. It is more than the absence of deadlocks: without any deadlock, 1 task can still wait forever while the others go on. We aim for the stronger form with a time limit: it finishes within a known time.
 
 Status, Dec 31, 2026: 1 tiny program is tried, and its proof rests on a new version of Lion's theorem, with time limits, that is not proven yet.
 
