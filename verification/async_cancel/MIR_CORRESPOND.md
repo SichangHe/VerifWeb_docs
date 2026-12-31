@@ -9,7 +9,7 @@ Obligation 1 (C11 orderings): an argument below that permit conservation needs n
 
 ## What is compared
 
-- inputs, both from rustc 1.91.0, the toolchain Verus pins:
+- inputs, both from rustc 1.91.0, the toolchain Verus 0.2025.11.30.840fa61 pins. [semaphore_mir.sh](real_tokio/semaphore_mir.sh) passes with that Verus; with 0.2026.11.02 it fails with error E0308 in `batch_semaphore.rs`
   - real: `cargo rustc -p tokio --lib --features sync -- --emit=mir` on the patched checkout
   - copy: `verus --crate-type=lib batch_semaphore.rs --compile --no-verify --emit=mir`
 - functions: `Semaphore::new`, `release`, `close`, `try_acquire`, `add_permits_locked`, `forget_permits`, `poll_acquire`, `Waiter::new`, `assign_permits`, `Acquire::poll`, `Acquire::new`, `Acquire::drop`

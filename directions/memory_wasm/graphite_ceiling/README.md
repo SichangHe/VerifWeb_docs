@@ -42,4 +42,4 @@ Peak page memory in MB, median of 5 runs. An empty page has 36, a blank document
 - 1 app only.
 
 ## Reproduce
-`./run.sh OUT_DIR empty blank red-dress ...`, then `python3 -I summarize.py OUT_DIR`. All counted and failed runs: [results.jsonl](results.jsonl). The hosted editor changes over time.
+`./run.sh OUT_DIR empty blank red-dress ...`, then `python3 -I summarize.py OUT_DIR`. All counted and failed runs: [results.jsonl](results.jsonl). The hosted editor changes over time. `run.sh` was edited for publication and has not been run since.

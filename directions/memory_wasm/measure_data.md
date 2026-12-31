@@ -39,6 +39,7 @@ Data size N grows; each run is a fresh headless Chrome profile.
 - "compact form": serialized size (TSV text, JSON, or downloaded `.rrd` bytes)
 - one run per point; expect a few MB noise
 - raw data: [measure_code/data_apps/results.jsonl](measure_code/data_apps/results.jsonl); summary script `summarize.py`
+- [measure_code/data_apps/sweep.sh](measure_code/data_apps/sweep.sh) was edited for publication and has not been run since
 
 ## Numbers
 
