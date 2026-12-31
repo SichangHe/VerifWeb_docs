@@ -1,0 +1,14 @@
+--- a/base/src/sheet_data/chunks.rs
++++ b/base/src/sheet_data/chunks.rs
+@@ -3262,10 +3262,10 @@
+     /// cells. If a column is given twice the last one stays.
+     pub fn set_row(&mut self, row: i32, cells: impl IntoIterator<Item = (i32, Cell)>) {
+         // As in the original, the cells are read only if the row is in the sheet.
++        let cells: Vec<(i32, Cell)> = cells.into_iter().collect();
+         if locate(row).is_none() {
+             return;
+         }
+-        let cells: Vec<(i32, Cell)> = cells.into_iter().collect();
+         self.set_row_cells(row, cells);
+     }
+ }

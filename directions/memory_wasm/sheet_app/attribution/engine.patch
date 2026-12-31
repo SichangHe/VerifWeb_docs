@@ -1,0 +1,203 @@
+diff --git a/base/src/lib.rs b/base/src/lib.rs
+index 31408384..b56839f5 100644
+--- a/base/src/lib.rs
++++ b/base/src/lib.rs
+@@ -90,4 +90,5 @@ pub use user_model::CellsBlock;
+ pub use user_model::ClipboardData;
+ pub use user_model::FillRun;
+ pub use user_model::UserModel;
++pub use user_model::CHECK;
+ pub use utils::get_all_timezones;
+diff --git a/base/src/sheet_data/chunks.rs b/base/src/sheet_data/chunks.rs
+index 7acdc182..40e3986f 100644
+--- a/base/src/sheet_data/chunks.rs
++++ b/base/src/sheet_data/chunks.rs
+@@ -371,3 +371,32 @@ impl PartialEq for SheetData {
+         self.row_count == other.row_count && self.rows_in_order().eq(other.rows_in_order())
+     }
+ }
++
++impl SheetData {
++    /// Probe: [chunks, rows, cells-rows, sum len, sum cap, numbers-rows, numbers len, numbers cap].
++    pub(crate) fn probe(&self) -> [usize; 8] {
++        let mut s = [0; 8];
++        for chunk in self.chunks.iter().flatten() {
++            s[0] += 1;
++            for row in chunk.rows.iter().flatten() {
++                s[1] += 1;
++                match row {
++                    Row::Cells(c) => {
++                        s[2] += 1;
++                        s[3] += c.len();
++                        s[4] += c.capacity();
++                    }
++                    Row::Numbers { values, .. } => {
++                        s[5] += 1;
++                        s[6] += values.len();
++                        s[7] += values.capacity();
++                    }
++                }
++            }
++        }
++        s
++    }
++    pub(crate) fn probe_sizes() -> [usize; 3] {
++        [std::mem::size_of::<Option<Row>>(), std::mem::size_of::<Cell>(), std::mem::size_of::<(i32, Cell)>()]
++    }
++}
+diff --git a/base/src/user_model/clipboard.rs b/base/src/user_model/clipboard.rs
+index 0e094de3..bb11ca14 100644
+--- a/base/src/user_model/clipboard.rs
++++ b/base/src/user_model/clipboard.rs
+@@ -747,6 +747,8 @@ impl<'a> UserModel<'a> {
+         // First pass: parse all records so we know the full extent before touching any cells.
+         let mut records: Vec<Vec<String>> = Vec::new();
+         let mut max_width: i32 = 0;
++        crate::user_model::common::check("1 start");
++
+         let csv_reader = Cursor::new(csv);
+         let mut reader = ReaderBuilder::new()
+             .delimiter(b'\t')
+@@ -757,6 +759,8 @@ impl<'a> UserModel<'a> {
+             max_width = max_width.max(row_data.len() as i32);
+             records.push(row_data);
+         }
++
++        crate::user_model::common::check("2 records");
+         if records.is_empty() {
+             return Ok(());
+         }
+@@ -786,10 +790,14 @@ impl<'a> UserModel<'a> {
+             }
+         }
+ 
++
++        crate::user_model::common::check("3 old_values");
+         // Clearing the target area also removes its links: capture them for undo
+         diff_list.extend(self.range_link_diffs(&paste_area)?);
+         self.model.range_clear_contents(&paste_area)?;
+ 
++
++        crate::user_model::common::check("4 cleared");
+         // Second pass: write values and build diff list.
+         let mut row = area.row;
+         let mut last_column = area.column;
+@@ -817,10 +825,16 @@ impl<'a> UserModel<'a> {
+             last_column = last_column.max(column - 1);
+             row += 1;
+         }
++
++        crate::user_model::common::check("5 written");
+         self.push_diff_list(diff_list);
++        crate::user_model::common::check("6 pushed");
++
+         // select the pasted area
+         self.set_selected_range(area.row, area.column, row - 1, last_column)?;
+         self.evaluate_if_not_paused();
++        crate::user_model::common::check("7 evaluated");
++
+         Ok(())
+     }
+ }
+diff --git a/base/src/user_model/common.rs b/base/src/user_model/common.rs
+index 1d489cd1..9651a636 100644
+--- a/base/src/user_model/common.rs
++++ b/base/src/user_model/common.rs
+@@ -2565,3 +2565,76 @@ mod tests {
+         }
+     }
+ }
++
++/// Probe: called at points inside the engine; the app logs the live heap there.
++pub static CHECK: std::sync::OnceLock<fn(&'static str)> = std::sync::OnceLock::new();
++pub(crate) fn check(label: &'static str) {
++    if let Some(f) = CHECK.get() {
++        f(label)
++    }
++}
++
++impl<'a> UserModel<'a> {
++    /// Probe: describes the structures, then frees them one at a time and records the live heap freed by each.
++    /// Destroys the model.
++    pub fn probe(&mut self, live: &dyn Fn() -> usize) -> String {
++        use crate::user_model::history::Diff;
++        use std::mem::{size_of, take};
++        let mut out = Vec::new();
++        let mut say = |k: &str, v: String| out.push(format!("\"{k}\":{v}"));
++        say("size_Option_Row_Cell_colCell", format!("{:?}", crate::types::SheetData::probe_sizes()));
++        say("size_Diff", size_of::<Diff>().to_string());
++        say("size_OptionCell", size_of::<Option<crate::types::Cell>>().to_string());
++        for (i, ws) in self.model.workbook.worksheets.iter().enumerate() {
++            say(&format!("sheet{i}_chunks_rows_cellRows_len_cap_numRows_len_cap"), format!("{:?}", ws.sheet_data.probe()));
++        }
++        let ss = &self.model.workbook.shared_strings;
++        say("strings_n_veccap_textlen_textcap", format!("{:?}", [ss.len(), ss.capacity(), ss.iter().map(String::len).sum(), ss.iter().map(String::capacity).sum::<usize>()]));
++        let map = &self.model.shared_strings;
++        say("map_len_cap_keycap", format!("{:?}", [map.len(), map.capacity(), map.keys().map(String::capacity).sum::<usize>()]));
++        let lists = |it: &mut dyn Iterator<Item = &Vec<Diff>>| {
++            let mut s = [0usize; 6];
++            for l in it {
++                s[0] += 1;
++                s[1] += l.len();
++                s[2] += l.capacity();
++                for d in l {
++                    if let Diff::SetCellValue { new_value, old_value, .. } = d {
++                        s[3] += new_value.len();
++                        s[4] += new_value.capacity();
++                        s[5] += old_value.is_none() as usize;
++                    }
++                }
++            }
++            format!("{s:?}")
++        };
++        say("undo_lists_len_cap_textlen_textcap_emptyOld", lists(&mut self.history.undo_stack.iter()));
++        say("redo_lists_len_cap_textlen_textcap_emptyOld", lists(&mut self.history.redo_stack.iter()));
++        say("queue_lists_len_cap_textlen_textcap_emptyOld", lists(&mut self.send_queue.iter().map(|q| &q.list)));
++        let mut before = live();
++        let mut freed = |k: &str, say: &mut dyn FnMut(&str, String)| {
++            let now = live();
++            say(k, (before as i64 - now as i64).to_string());
++            before = now;
++        };
++        say("live_before", live().to_string());
++        self.send_queue = Vec::new();
++        freed("freed_send_queue", &mut say);
++        self.history = Default::default();
++        freed("freed_history", &mut say);
++        for ws in &mut self.model.workbook.worksheets {
++            ws.sheet_data = Default::default();
++        }
++        freed("freed_cells", &mut say);
++        drop(take(&mut self.model.workbook.shared_strings));
++        freed("freed_string_vec", &mut say);
++        drop(take(&mut self.model.shared_strings));
++        freed("freed_string_map", &mut say);
++        if let Ok(fresh) = crate::Model::new_empty("book", "en", "UTC", "en") {
++            drop(std::mem::replace(&mut self.model, fresh));
++        }
++        freed("freed_rest_of_model_minus_an_empty_one", &mut say);
++        say("live_after", live().to_string());
++        format!("{{{}}}", out.join(","))
++    }
++}
+diff --git a/base/src/user_model/mod.rs b/base/src/user_model/mod.rs
+index df6433c4..3126248e 100644
+--- a/base/src/user_model/mod.rs
++++ b/base/src/user_model/mod.rs
+@@ -6,7 +6,7 @@ mod border;
+ mod border_utils;
+ mod cells_block;
+ mod clipboard;
+-mod common;
++pub mod common;
+ mod conditional_formatting;
+ pub(crate) mod history;
+ mod links;
+@@ -17,6 +17,7 @@ mod ui;
+ mod undo_redo;
+ 
+ pub use common::UserModel;
++pub use common::CHECK;
+ 
+ #[cfg(test)]
+ pub use ui::SelectedView;

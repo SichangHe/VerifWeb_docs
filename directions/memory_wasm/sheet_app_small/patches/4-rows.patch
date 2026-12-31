@@ -1,0 +1,414 @@
+diff --git a/base/src/sheet_data/chunks.rs b/base/src/sheet_data/chunks.rs
+index 7acdc182..92630c6e 100644
+--- a/base/src/sheet_data/chunks.rs
++++ b/base/src/sheet_data/chunks.rs
+@@ -205,7 +205,7 @@ impl SheetData {
+                 let last = Row::offset(*row_first_column, values, last_column)?;
+                 values.get(first..=last)
+             }
+-            Row::Cells(_) => None,
++            Row::Cells(_) | Row::Packed(_) => None,
+         }
+     }
+ 
+diff --git a/base/src/sheet_data/mod.rs b/base/src/sheet_data/mod.rs
+index 490ab0d7..733ebed2 100644
+--- a/base/src/sheet_data/mod.rs
++++ b/base/src/sheet_data/mod.rs
+@@ -37,6 +37,7 @@
+ //! large sheet cost more than running the formulas.
+ 
+ mod chunks;
++mod packed_row;
+ mod row;
+ mod saved;
+ #[cfg(test)]
+diff --git a/base/src/sheet_data/packed_row.rs b/base/src/sheet_data/packed_row.rs
+new file mode 100644
+index 00000000..d12d861d
+--- /dev/null
++++ b/base/src/sheet_data/packed_row.rs
+@@ -0,0 +1,187 @@
++//! A row of plain cells in consecutive columns: only the cells are kept, each
++//! in 16 bytes, and their columns follow from the first.
++//!
++//! As a map from column to [Cell], the row holds [PackedRow::cell_at]`(i)` at
++//! column `first_column + i`, for `i < len()`, and nothing elsewhere.
++
++use crate::expressions::token::Error;
++use crate::types::Cell;
++
++/// A cell of a kind that needs no more than twelve bytes beside its tag.
++/// A number is kept as its two halves, so that nothing needs eight byte
++/// alignment.
++#[derive(Debug, Clone)]
++enum SmallCell {
++    Empty { s: i32 },
++    Boolean { v: bool, s: i32 },
++    Number { low: u32, high: u32, s: i32 },
++    Error { ei: Error, s: i32 },
++    Shared { si: i32, s: i32 },
++}
++
++impl SmallCell {
++    /// `None` for the kinds of cell that do not fit.
++    fn pack(cell: &Cell) -> Option<SmallCell> {
++        match cell {
++            Cell::EmptyCell { s } => Some(SmallCell::Empty { s: *s }),
++            Cell::BooleanCell { v, s } => Some(SmallCell::Boolean { v: *v, s: *s }),
++            Cell::NumberCell { v, s } => {
++                let bits = v.to_bits();
++                Some(SmallCell::Number {
++                    low: bits as u32,
++                    high: (bits >> 32) as u32,
++                    s: *s,
++                })
++            }
++            Cell::ErrorCell { ei, s } => Some(SmallCell::Error {
++                ei: ei.clone(),
++                s: *s,
++            }),
++            Cell::SharedString { si, s } => Some(SmallCell::Shared { si: *si, s: *s }),
++            _ => None,
++        }
++    }
++
++    fn unpack(&self) -> Cell {
++        match self {
++            SmallCell::Empty { s } => Cell::EmptyCell { s: *s },
++            SmallCell::Boolean { v, s } => Cell::BooleanCell { v: *v, s: *s },
++            SmallCell::Number { low, high, s } => Cell::NumberCell {
++                v: f64::from_bits(((*high as u64) << 32) | *low as u64),
++                s: *s,
++            },
++            SmallCell::Error { ei, s } => Cell::ErrorCell {
++                ei: ei.clone(),
++                s: *s,
++            },
++            SmallCell::Shared { si, s } => Cell::SharedString { si: *si, s: *s },
++        }
++    }
++}
++
++#[derive(Debug, Clone)]
++pub(super) struct PackedRow {
++    first_column: i32,
++    cells: Vec<SmallCell>,
++}
++
++impl PackedRow {
++    /// The row with this one cell, if it is of a kind that fits.
++    pub(super) fn single(column: i32, cell: &Cell) -> Option<PackedRow> {
++        let small = SmallCell::pack(cell)?;
++        Some(PackedRow {
++            first_column: column,
++            cells: vec![small],
++        })
++    }
++
++    /// The row of these cells, if there is at least one, all fit and their
++    /// columns are consecutive.
++    pub(super) fn from_cells(cells: &[(i32, Cell)]) -> Option<PackedRow> {
++        if cells.is_empty() {
++            return None;
++        }
++        let first_column = cells[0].0;
++        let mut small = Vec::with_capacity(cells.len());
++        let mut index = 0;
++        while index < cells.len() {
++            if cells[index].0 as i64 != first_column as i64 + index as i64 {
++                return None;
++            }
++            small.push(SmallCell::pack(&cells[index].1)?);
++            index += 1;
++        }
++        Some(PackedRow {
++            first_column,
++            cells: small,
++        })
++    }
++
++    pub(super) fn to_cells(&self) -> Vec<(i32, Cell)> {
++        let mut cells = Vec::with_capacity(self.cells.len());
++        let mut index = 0;
++        while index < self.cells.len() {
++            cells.push((self.column_at(index), self.cells[index].unpack()));
++            index += 1;
++        }
++        cells
++    }
++
++    pub(super) fn len(&self) -> usize {
++        self.cells.len()
++    }
++
++    pub(super) fn first_column(&self) -> i32 {
++        self.first_column
++    }
++
++    /// `index` must be less than `len()`.
++    pub(super) fn column_at(&self, index: usize) -> i32 {
++        self.first_column + index as i32
++    }
++
++    /// `index` must be less than `len()`.
++    pub(super) fn cell_at(&self, index: usize) -> Cell {
++        self.cells[index].unpack()
++    }
++
++    /// Where the column is among the cells.
++    fn index_of(&self, column: i32) -> Option<usize> {
++        let index = column as i64 - self.first_column as i64;
++        if index >= 0 && index < self.cells.len() as i64 {
++            Some(index as usize)
++        } else {
++            None
++        }
++    }
++
++    /// How many cells are left of `column`.
++    pub(super) fn n_before(&self, column: i32) -> usize {
++        let n = column as i64 - self.first_column as i64;
++        if n <= 0 {
++            0
++        } else if n >= self.cells.len() as i64 {
++            self.cells.len()
++        } else {
++            n as usize
++        }
++    }
++
++    pub(super) fn get(&self, column: i32) -> Option<Cell> {
++        let index = self.index_of(column)?;
++        Some(self.cells[index].unpack())
++    }
++
++    /// Puts a cell in the row if it can stay packed: `Ok` with the cell that
++    /// was there, or `Err` with the cell, the row unchanged.
++    pub(super) fn try_insert(&mut self, column: i32, cell: Cell) -> Result<Option<Cell>, Cell> {
++        let small = match SmallCell::pack(&cell) {
++            Some(small) => small,
++            None => return Err(cell),
++        };
++        if let Some(index) = self.index_of(column) {
++            let old = self.cells[index].unpack();
++            self.cells[index] = small;
++            return Ok(Some(old));
++        }
++        if column as i64 == self.first_column as i64 + self.cells.len() as i64 {
++            self.cells.push(small);
++            return Ok(None);
++        }
++        Err(cell)
++    }
++
++    /// Removes the cell at `column` if it is the last one.
++    pub(super) fn pop_at(&mut self, column: i32) -> Option<Cell> {
++        let index = self.index_of(column)?;
++        if index + 1 != self.cells.len() {
++            return None;
++        }
++        self.cells.pop().map(|small| small.unpack())
++    }
++
++    /// Moves every cell by `delta` columns.
++    pub(super) fn slide(&mut self, delta: i32) {
++        self.first_column += delta;
++    }
++}
+diff --git a/base/src/sheet_data/row.rs b/base/src/sheet_data/row.rs
+index cbceed20..4fea7264 100644
+--- a/base/src/sheet_data/row.rs
++++ b/base/src/sheet_data/row.rs
+@@ -3,6 +3,7 @@
+ 
+ use std::borrow::Cow;
+ 
++use super::packed_row::PackedRow;
+ use crate::constants::LAST_COLUMN;
+ use crate::types::Cell;
+ 
+@@ -26,6 +27,8 @@ pub(super) enum Row {
+         /// numbers for it.
+         other_styles: Box<[(u32, i32)]>,
+     },
++    /// Plain cells of any mix in consecutive columns (see `PackedRow`).
++    Packed(PackedRow),
+ }
+ 
+ /// The style of the number at `offset` in a row of numbers.
+@@ -73,6 +76,10 @@ pub(super) enum RowIter<'a> {
+         /// The numbers of another style from here on.
+         other_styles: &'a [(u32, i32)],
+     },
++    Packed {
++        row: &'a PackedRow,
++        index: usize,
++    },
+ }
+ 
+ impl<'a> Iterator for RowIter<'a> {
+@@ -81,6 +88,14 @@ impl<'a> Iterator for RowIter<'a> {
+     #[inline]
+     fn next(&mut self) -> Option<Self::Item> {
+         match self {
++            RowIter::Packed { row, index } => {
++                if *index >= row.len() {
++                    return None;
++                }
++                let at = *index;
++                *index += 1;
++                Some((row.column_at(at), Cow::Owned(row.cell_at(at))))
++            }
+             RowIter::Cells(cells) => cells
+                 .next()
+                 .map(|(column, cell)| (*column, Cow::Borrowed(cell))),
+@@ -112,6 +127,16 @@ impl Row {
+     /// The row for these cells, which are sorted by column with no column
+     /// given twice: the numbers alone if that is all there is to them.
+     pub(super) fn from_cells(cells: Vec<(i32, Cell)>) -> Row {
++        match Row::numbers_from_cells(cells) {
++            Row::Cells(cells) => match PackedRow::from_cells(&cells) {
++                Some(packed) => Row::Packed(packed),
++                None => Row::Cells(cells),
++            },
++            numbers => numbers,
++        }
++    }
++
++    fn numbers_from_cells(cells: Vec<(i32, Cell)>) -> Row {
+         let first_column = match cells.first() {
+             Some((column, Cell::NumberCell { .. })) => *column,
+             _ => return Row::Cells(cells),
+@@ -161,13 +186,13 @@ impl Row {
+     /// The cells of the row, to be changed: a row of numbers becomes a row of
+     /// cells first.
+     fn cells_mut(&mut self) -> &mut Vec<(i32, Cell)> {
+-        if let Row::Numbers { .. } = self {
++        if !matches!(self, Row::Cells(_)) {
+             *self = Row::Cells(self.to_cells());
+         }
+         match self {
+             Row::Cells(cells) => cells,
+             // It has just been made into cells
+-            Row::Numbers { .. } => unreachable!(),
++            Row::Numbers { .. } | Row::Packed(_) => unreachable!(),
+         }
+     }
+ 
+@@ -185,6 +210,7 @@ impl Row {
+         match self {
+             Row::Cells(cells) => cells.is_empty(),
+             Row::Numbers { values, .. } => values.is_empty(),
++            Row::Packed(packed) => packed.len() == 0,
+         }
+     }
+ 
+@@ -202,6 +228,7 @@ impl Row {
+     #[inline]
+     pub(super) fn get(&self, column: i32) -> Option<Cow<'_, Cell>> {
+         match self {
++            Row::Packed(packed) => packed.get(column).map(Cow::Owned),
+             Row::Cells(cells) => {
+                 let index = position(cells, column).ok()?;
+                 Some(Cow::Borrowed(&cells[index].1))
+@@ -229,6 +256,10 @@ impl Row {
+     #[inline]
+     pub(super) fn iter_from(&self, first_column: i32) -> RowIter<'_> {
+         match self {
++            Row::Packed(packed) => RowIter::Packed {
++                row: packed,
++                index: packed.n_before(first_column),
++            },
+             Row::Cells(cells) => {
+                 let (Ok(start) | Err(start)) = position(cells, first_column);
+                 RowIter::Cells(cells[start..].iter())
+@@ -255,7 +286,30 @@ impl Row {
+     }
+ 
+     pub(super) fn insert(&mut self, column: i32, cell: Cell) -> Option<Cell> {
++        // A row of numbers that gets another kind of cell, within it or right
++        // after its last, can still be packed.
++        if let Row::Numbers {
++            first_column,
++            values,
++            ..
++        } = self
++        {
++            let next = *first_column as i64 + values.len() as i64;
++            if !matches!(cell, Cell::NumberCell { .. })
++                && column >= *first_column
++                && column as i64 <= next
++            {
++                if let Some(packed) = PackedRow::from_cells(&self.to_cells()) {
++                    *self = Row::Packed(packed);
++                }
++            }
++        }
++        let mut cell = cell;
+         match self {
++            Row::Packed(packed) => match packed.try_insert(column, cell) {
++                Ok(old) => return old,
++                Err(back) => cell = back,
++            },
+             Row::Numbers {
+                 first_column,
+                 style,
+@@ -288,6 +342,11 @@ impl Row {
+                         other_styles: Box::default(),
+                     };
+                     return None;
++                } else if cells.is_empty() {
++                    if let Some(packed) = PackedRow::single(column, &cell) {
++                        *self = Row::Packed(packed);
++                        return None;
++                    }
+                 }
+             }
+         }
+@@ -307,6 +366,12 @@ impl Row {
+     }
+ 
+     pub(super) fn remove(&mut self, column: i32) -> Option<Cell> {
++        if let Row::Packed(packed) = self {
++            packed.get(column)?;
++            if let Some(cell) = packed.pop_at(column) {
++                return Some(cell);
++            }
++        }
+         if let Row::Numbers {
+             first_column,
+             style,
+@@ -347,6 +412,19 @@ impl Row {
+     /// rebuilt from its cells.
+     pub(super) fn displace_columns(&mut self, first_column: i32, delta: i32) {
+         match self {
++            Row::Packed(packed) => {
++                let row_first_column = packed.first_column();
++                let last_column = row_first_column + packed.len() as i32 - 1;
++                if last_column < first_column + delta.min(0) {
++                    // Wholly to the left: nothing moves
++                } else if row_first_column >= first_column && last_column + delta <= LAST_COLUMN {
++                    packed.slide(delta);
++                } else {
++                    let mut cells = packed.to_cells();
++                    displace_cells(&mut cells, first_column, delta);
++                    *self = Row::from_cells(cells);
++                }
++            }
+             Row::Cells(cells) => displace_cells(cells, first_column, delta),
+             Row::Numbers {
+                 first_column: row_first_column,
+diff --git a/base/src/sheet_data/saved.rs b/base/src/sheet_data/saved.rs
+index 29008ff6..dbdf1752 100644
+--- a/base/src/sheet_data/saved.rs
++++ b/base/src/sheet_data/saved.rs
+@@ -31,7 +31,7 @@ impl Encoder<Row> for RowEncoder {
+     fn encode(&mut self, row: &Row) {
+         match row {
+             Row::Cells(cells) => self.0.encode(cells),
+-            Row::Numbers { .. } => self.0.encode(&row.to_cells()),
++            Row::Numbers { .. } | Row::Packed(_) => self.0.encode(&row.to_cells()),
+         }
+     }
+ }

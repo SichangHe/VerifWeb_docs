@@ -1,0 +1,60 @@
+// Put into `mod test` of Pingora's `pingora-cache/src/lock.rs` (cdf55a0); run
+// `cargo test --release -p pingora-cache --lib -- --nocapture everybody_goes_on` and
+// `cargo test -p pingora-cache --lib -- --nocapture debug_drop`.
+// Debug builds only: the writer panics in `drop` before it opens the gate.
+#[cfg(debug_assertions)]
+#[test]
+fn debug_drop_leaves_the_gate_shut() {
+    let (permit, stub) = new_lock(Duration::from_secs(100_000));
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(permit)));
+    println!("drop panicked: {}, gate still shut: {}", r.is_err(), stub.0.locked());
+}
+
+// A writer ends in one of 3 ways while many readers wait, arrive and are cancelled.
+// The lock's age is so large that no clock can help.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everybody_goes_on() {
+    let mut cancelled = 0;
+    for round in 0..300u64 {
+        let cache_lock = Arc::new(CacheLock::new(Duration::from_secs(100_000)));
+        let key = CacheKey::new("a", "1");
+        let Locked::Write(permit) = cache_lock.lock(&key, false) else { panic!() };
+        let stub = LockStub(permit.lock.clone());
+        let mut stay = vec![];
+        let mut leave = vec![];
+        for i in 0..500u64 {
+            let r = stub.read_lock();
+            let h = tokio::spawn(async move { r.wait().await; assert_ne!(r.lock_status(), LockStatus::Waiting) });
+            let x = (round * 7919 + i * 104_729) % 1000;
+            if x < 300 {
+                leave.push(tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_micros(x * 5)).await;
+                    h.abort();
+                    h.await.is_err()
+                }));
+            } else {
+                stay.push(h);
+            }
+        }
+        tokio::time::sleep(Duration::from_micros(round * 5)).await;
+        match round % 3 {
+            0 => cache_lock.release(&key, permit, LockStatus::Done),
+            1 => drop(permit),
+            _ => {
+                // somebody else removed the entry, as in the race of PR 1160
+                let k = u128::from_be_bytes(key.combined_bin());
+                cache_lock.lock_table.write(k).remove(&k);
+                cache_lock.release(&key, permit, LockStatus::Done)
+            }
+        }
+        for h in stay {
+            tokio::time::timeout(Duration::from_secs(20), h).await.expect("stuck").unwrap();
+        }
+        // only when all have ended are all permits back
+        for l in leave {
+            cancelled += l.await.unwrap() as u32;
+        }
+        assert_eq!(stub.0.lock.available_permits(), 10);
+    }
+    println!("300 rounds, nobody stuck, {cancelled} cancelled while waiting");
+}

@@ -1,0 +1,38 @@
+{
+ "files": [
+  "chunks.rs",
+  "facade.rs",
+  "mod.rs",
+  "packed_row.rs",
+  "row.rs",
+  "saved.rs",
+  "spec.rs",
+  "statement.rs",
+  "test.rs",
+  "theorems.rs"
+ ],
+ "frozen": {
+  "statement.rs": "7b6ee24cfeb39e7cad326487221d181885f371dd1aa09a335ccf18aca7bc92b2",
+  "theorems.rs": "42c754bc7e731d2854030a541e55f0a8c645d6b2435424a372db504bc10debbe",
+  "spec.rs": "245a34eb146309c970ab240fda35b4eaedd8a7c2b376c84ad598a45a2fb941e5",
+  "facade.rs": "3241173465aab2eafaf243f6e3eb95020d9b4d0a1071c8eb5a186dc4bc915b68",
+  "saved.rs": "91e622f1811460cc23de03951208ef24c9086347cb407ec2c32f7ed61d47882d",
+  "mod.rs": "18fd1006f0733565c841546f7162a2de0fbc649e5ce3a477e842fd80d2d69b8c",
+  "../verus_specs.rs": "1c13fd6da6f1fdb39b923095a93aadc01623226a028153d272c5d8271770cc6c"
+ },
+ "outside": {
+  "chunks.rs": "acfc0263ae67df0f09a68226383400900e0800cb61c09ec07a78457b6778385a",
+  "packed_row.rs": "9a8681069fc8050dbd56455a6367f44a791e06457bd536195af1ffaeec735afb",
+  "row.rs": "edee1c441b067302fb030a3de6f2ac2ff8fa67401c48ac7b6f804de3e4c16d38"
+ },
+ "mappings": {
+  "ocow": "e08d47e004e66e9f39243af21c7c6cda974fd1b62e3532b286965cb69858250e",
+  "ints": "3c11adf6280302074bd9f2badeda217eb19e2b8e964d7e28dc395ef15090b0b4",
+  "in_row": "34922c28f431d21938db74f0f5af030834f4a3e2f535b16676cf0a39654c8992",
+  "obits": "8ef832d8d5451a35db3089b3c651bed31651c74b919ff70172b62d4d5a08bc48",
+  "pairs": "a854ccf8d8b89ec242a95c196de84765117f2e3d16fce400f18e46579d44b9a3",
+  "cow_cell": "d708fbe05b959a4c74e68bf30ef0d3f625277c80f6c3fbabf52dda01d89ba0c0",
+  "abs": "2249b6959570b1d409bd754ac5489271e0c59b9f4be9da62064a0c6e4d870d16",
+  "oabs": "44bfe2c2b29471166bfe546107dd4705280a7800658ac38b8ad3ada7a5c1f1bc"
+ }
+}

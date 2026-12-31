@@ -1,0 +1,2554 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 0a695ddf..2acbfef4 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -147,6 +147,12 @@ dependencies = [
+  "phf",
+ ]
+ 
++[[package]]
++name = "convert_case"
++version = "0.4.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6245d59a3e82a7fc217c5828a6692dbc6dfb63a0c8c90495621f7b9d79704a0e"
++
+ [[package]]
+ name = "convert_case"
+ version = "0.12.0"
+@@ -419,6 +425,7 @@ dependencies = [
+  "serde",
+  "serde_json",
+  "urlencoding",
++ "vstd",
+  "wasm-bindgen",
+ ]
+ 
+@@ -533,7 +540,7 @@ version = "3.6.12"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "92cec6048ac04041ac8055bdce1ec4f353416cd443ba9222bf73af790c3d4495"
+ dependencies = [
+- "convert_case",
++ "convert_case 0.12.0",
+  "ctor",
+  "napi-derive-backend",
+  "proc-macro2",
+@@ -547,7 +554,7 @@ version = "6.1.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "fae2444f4ba7333754bb73414ff8059dec2cb23b83a95bd1a0bf08169eed1be0"
+ dependencies = [
+- "convert_case",
++ "convert_case 0.12.0",
+  "proc-macro2",
+  "quote",
+  "semver",
+@@ -939,6 +946,17 @@ dependencies = [
+  "unicode-ident",
+ ]
+ 
++[[package]]
++name = "synstructure"
++version = "0.13.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "728a70f3dbaf5bab7f0c4b1ac8d7ae5ea60a4b5549c8a5914361c99147a709d2"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn 2.0.119",
++]
++
+ [[package]]
+ name = "target-lexicon"
+ version = "0.13.5"
+@@ -1010,6 +1028,71 @@ dependencies = [
+  "wasm-bindgen",
+ ]
+ 
++[[package]]
++name = "verus_builtin"
++version = "0.0.0-2026-11-22-0344"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "dd4bce6a5fe5fb9bfca2949a689a7b92e80d35f50e2ba3e9ba87dfb63f2337e1"
++
++[[package]]
++name = "verus_builtin_macros"
++version = "0.0.0-2026-12-06-0432"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "1b7ef02e15f48b4bbf69d20e5dfff51136d2dcab796246232ba033e38313e2c0"
++dependencies = [
++ "convert_case 0.4.0",
++ "proc-macro2",
++ "quote",
++ "syn 2.0.119",
++ "synstructure",
++ "verus_prettyplease",
++ "verus_syn",
++]
++
++[[package]]
++name = "verus_prettyplease"
++version = "0.0.0-2026-12-06-0432"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "7ceb3db079d913a9a224747286dffe254c6dcc0f23ec276270d936da83a7d934"
++dependencies = [
++ "proc-macro2",
++ "verus_syn",
++]
++
++[[package]]
++name = "verus_state_machines_macros"
++version = "0.0.0-2026-12-06-0432"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "fe4fb0a126d078e7c01dc674bff98d279d1e2215dec851d9c37f485324018449"
++dependencies = [
++ "indexmap",
++ "proc-macro2",
++ "quote",
++ "verus_syn",
++]
++
++[[package]]
++name = "verus_syn"
++version = "0.0.0-2026-12-06-0432"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "46a4d2e73c507144124d1976f2371c49d5945c7a3172e7ce7c993a05c26d888e"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "unicode-ident",
++]
++
++[[package]]
++name = "vstd"
++version = "0.0.0-2026-12-06-0432"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "0cf92f9ef2160524aa16566d7c36ab966ff9fb4fa4b4f47019842adbbfc13d15"
++dependencies = [
++ "verus_builtin",
++ "verus_builtin_macros",
++ "verus_state_machines_macros",
++]
++
+ [[package]]
+ name = "walkdir"
+ version = "2.5.0"
+diff --git a/base/Cargo.toml b/base/Cargo.toml
+index 62cc23ed..12b140ed 100644
+--- a/base/Cargo.toml
++++ b/base/Cargo.toml
+@@ -22,6 +22,8 @@ chrono = "0.4"
+ bitcode = "0.6.9"
+ csv = "1.3.0"
+ libm = "0.2"
++# Specifications and proofs; `verus!` erases them in an ordinary build.
++vstd = { version = "=0.0.0-2026-12-06-0432", default-features = false, features = ["alloc", "std"] }
+ 
+ [dev-dependencies]
+ serde_json = "1.0"
+@@ -43,3 +45,9 @@ chrono-tz = "0.10"
+ regex = "1.0"
+ 
+ 
++
++[package.metadata.verus]
++verify = true
++
++[lints.rust]
++unexpected_cfgs = { level = "warn", check-cfg = ["cfg(verus_keep_ghost)"] }
+diff --git a/base/src/lib.rs b/base/src/lib.rs
+index edb7d01b..3b3afc09 100644
+--- a/base/src/lib.rs
++++ b/base/src/lib.rs
+@@ -43,6 +43,8 @@ pub mod sheet_data;
+ mod string_index;
+ pub mod themes;
+ pub mod types;
++#[cfg(verus_keep_ghost)]
++mod verus_specs;
+ pub mod worksheet;
+ 
+ pub use crate::constants::COLUMN_WIDTH_FACTOR;
+diff --git a/base/src/sheet_data/packed_row.rs b/base/src/sheet_data/packed_row.rs
+index d12d861d..ee2f22fb 100644
+--- a/base/src/sheet_data/packed_row.rs
++++ b/base/src/sheet_data/packed_row.rs
+@@ -3,10 +3,76 @@
+ //!
+ //! As a map from column to [Cell], the row holds [PackedRow::cell_at]`(i)` at
+ //! column `first_column + i`, for `i < len()`, and nothing elsewhere.
++//!
++//! Verified with Verus: see the `ensures` of each function.
++
++use vstd::prelude::*;
+ 
+ use crate::expressions::token::Error;
+ use crate::types::Cell;
+ 
++verus! {
++
++/// What a cell of a kind that fits says, with a number as its bits.
++#[allow(dead_code)] // used only by the specifications
++pub(crate) enum Plain {
++    Empty { s: i32 },
++    Boolean { v: bool, s: i32 },
++    Number { bits: u64, s: i32 },
++    Error { ei: Error, s: i32 },
++    Shared { si: i32, s: i32 },
++}
++
++/// `None` for the kinds of cell that do not fit.
++pub(crate) open spec fn plain(cell: Cell) -> Option<Plain> {
++    match cell {
++        Cell::EmptyCell { s } => Some(Plain::Empty { s }),
++        Cell::BooleanCell { v, s } => Some(Plain::Boolean { v, s }),
++        Cell::NumberCell { v, s } => Some(
++            Plain::Number { bits: vstd::float::FloatBitsProperties::to_bits_spec(&v), s },
++        ),
++        Cell::ErrorCell { ei, s } => Some(Plain::Error { ei, s }),
++        Cell::SharedString { si, s } => Some(Plain::Shared { si, s }),
++        _ => None,
++    }
++}
++
++/// `cell` is one that fits and says `what`.
++pub(crate) open spec fn is_cell(cell: Cell, what: Option<Plain>) -> bool {
++    what is Some && plain(cell) == what
++}
++
++/// The answer to a lookup: nothing for nothing, else a cell that says it.
++pub(crate) open spec fn answers(found: Option<Cell>, what: Option<Plain>) -> bool {
++    match found {
++        None => what is None,
++        Some(cell) => is_cell(cell, what),
++    }
++}
++
++/// Equal cells, numbers compared bit for bit.
++pub(crate) open spec fn same_cell(a: Cell, b: Cell) -> bool {
++    match a {
++        Cell::NumberCell { v, s } => match b {
++            Cell::NumberCell { v: w, s: t } => t == s && vstd::float::FloatBitsProperties::to_bits_spec(
++                &v,
++            ) == vstd::float::FloatBitsProperties::to_bits_spec(&w),
++            _ => false,
++        },
++        _ => a == b,
++    }
++}
++
++/// Saying the same is being the same cell.
++proof fn lemma_plain_is_same(a: Cell, b: Cell)
++    requires
++        plain(a) is Some,
++        plain(a) == plain(b),
++    ensures
++        same_cell(a, b),
++{
++}
++
+ /// A cell of a kind that needs no more than twelve bytes beside its tag.
+ /// A number is kept as its two halves, so that nothing needs eight byte
+ /// alignment.
+@@ -20,13 +86,34 @@ enum SmallCell {
+ }
+ 
+ impl SmallCell {
++    spec fn says(self) -> Plain {
++        match self {
++            SmallCell::Empty { s } => Plain::Empty { s },
++            SmallCell::Boolean { v, s } => Plain::Boolean { v, s },
++            SmallCell::Number { low, high, s } => Plain::Number {
++                bits: ((high as u64) << 32) | low as u64,
++                s,
++            },
++            SmallCell::Error { ei, s } => Plain::Error { ei, s },
++            SmallCell::Shared { si, s } => Plain::Shared { si, s },
++        }
++    }
++
+     /// `None` for the kinds of cell that do not fit.
+-    fn pack(cell: &Cell) -> Option<SmallCell> {
++    fn pack(cell: &Cell) -> (small: Option<SmallCell>)
++        ensures
++            match small {
++                Some(small) => plain(*cell) == Some(small.says()),
++                None => plain(*cell) is None,
++            },
++    {
+         match cell {
+             Cell::EmptyCell { s } => Some(SmallCell::Empty { s: *s }),
+             Cell::BooleanCell { v, s } => Some(SmallCell::Boolean { v: *v, s: *s }),
+             Cell::NumberCell { v, s } => {
+                 let bits = v.to_bits();
++                assert((((bits >> 32) as u32) as u64) << 32 | (bits as u32) as u64 == bits)
++                    by (bit_vector);
+                 Some(SmallCell::Number {
+                     low: bits as u32,
+                     high: (bits >> 32) as u32,
+@@ -42,7 +129,10 @@ impl SmallCell {
+         }
+     }
+ 
+-    fn unpack(&self) -> Cell {
++    fn unpack(&self) -> (cell: Cell)
++        ensures
++            plain(cell) == Some(self.says()),
++    {
+         match self {
+             SmallCell::Empty { s } => Cell::EmptyCell { s: *s },
+             SmallCell::Boolean { v, s } => Cell::BooleanCell { v: *v, s: *s },
+@@ -66,8 +156,55 @@ pub(super) struct PackedRow {
+ }
+ 
+ impl PackedRow {
++    /// The column of the first cell.
++    pub(crate) closed spec fn start(&self) -> int {
++        self.first_column as int
++    }
++
++    /// The number of cells.
++    pub(crate) closed spec fn count(&self) -> int {
++        self.cells@.len() as int
++    }
++
++    /// The row as a map from column to cell.
++    pub(crate) closed spec fn at(&self, column: int) -> Option<Plain> {
++        if self.first_column <= column < self.first_column + self.cells@.len() {
++            Some(self.cells@[column - self.first_column].says())
++        } else {
++            None
++        }
++    }
++
++    /// Every column the row covers is an `i32`.
++    pub(crate) closed spec fn wf(&self) -> bool {
++        &&& self.cells@.len() <= i32::MAX
++        &&& self.first_column + self.cells@.len() <= i32::MAX + 1
++    }
++
++    /// The map has exactly the columns from `start()` to `start() + count() - 1`.
++    pub(crate) proof fn lemma_domain(&self)
++        ensures
++            forall|column: int| #[trigger]
++                self.at(column) is Some <==> self.start() <= column < self.start() + self.count(),
++    {
++    }
++
+     /// The row with this one cell, if it is of a kind that fits.
+-    pub(super) fn single(column: i32, cell: &Cell) -> Option<PackedRow> {
++    pub(super) fn single(column: i32, cell: &Cell) -> (row: Option<PackedRow>)
++        ensures
++            row is Some <==> plain(*cell) is Some,
++            row matches Some(row) ==> {
++                &&& row.wf()
++                &&& row.start() == column
++                &&& row.count() == 1
++                &&& forall|c: int| #[trigger]
++                    row.at(c) == if c == column {
++                        plain(*cell)
++                    } else {
++                        None
++                    }
++            },
++    {
+         let small = SmallCell::pack(cell)?;
+         Some(PackedRow {
+             first_column: column,
+@@ -77,56 +214,138 @@ impl PackedRow {
+ 
+     /// The row of these cells, if there is at least one, all fit and their
+     /// columns are consecutive.
+-    pub(super) fn from_cells(cells: &[(i32, Cell)]) -> Option<PackedRow> {
++    pub(super) fn from_cells(cells: &[(i32, Cell)]) -> (row: Option<PackedRow>)
++        requires
++            cells@.len() <= i32::MAX,
++        ensures
++            row is Some <==> {
++                &&& cells@.len() > 0
++                &&& forall|i: int|
++                    0 <= i < cells@.len() ==> (#[trigger] cells@[i]).0 == cells@[0].0 + i && plain(
++                        cells@[i].1,
++                    ) is Some
++            },
++            row matches Some(row) ==> {
++                &&& row.wf()
++                &&& row.start() == cells@[0].0
++                &&& row.count() == cells@.len()
++                &&& forall|i: int|
++                    0 <= i < cells@.len() ==> row.at((#[trigger] cells@[i]).0 as int) == plain(
++                        cells@[i].1,
++                    )
++            },
++    {
+         if cells.is_empty() {
+             return None;
+         }
+         let first_column = cells[0].0;
+         let mut small = Vec::with_capacity(cells.len());
+         let mut index = 0;
+-        while index < cells.len() {
++        while index < cells.len()
++            invariant
++                index <= cells@.len() <= i32::MAX,
++                cells@.len() > 0,
++                first_column == cells@[0].0,
++                small@.len() == index,
++                forall|i: int|
++                    0 <= i < index ==> (#[trigger] cells@[i]).0 == first_column + i && plain(
++                        cells@[i].1,
++                    ) == Some(small@[i].says()),
++            decreases cells@.len() - index,
++        {
+             if cells[index].0 as i64 != first_column as i64 + index as i64 {
+                 return None;
+             }
+-            small.push(SmallCell::pack(&cells[index].1)?);
++            let packed = SmallCell::pack(&cells[index].1)?;
++            small.push(packed);
+             index += 1;
+         }
+-        Some(PackedRow {
+-            first_column,
+-            cells: small,
+-        })
++        assert(cells@[cells@.len() - 1].0 == first_column + cells@.len() - 1);
++        let row = PackedRow { first_column, cells: small };
++        assert forall|i: int| 0 <= i < cells@.len() implies row.at(
++            (#[trigger] cells@[i]).0 as int,
++        ) == plain(cells@[i].1) by {
++            assert(cells@[i].0 == first_column + i);
++        }
++        Some(row)
+     }
+ 
+-    pub(super) fn to_cells(&self) -> Vec<(i32, Cell)> {
++    pub(super) fn to_cells(&self) -> (cells: Vec<(i32, Cell)>)
++        requires
++            self.wf(),
++        ensures
++            cells@.len() == self.count(),
++            forall|i: int|
++                0 <= i < cells@.len() ==> (#[trigger] cells@[i]).0 == self.start() + i && is_cell(
++                    cells@[i].1,
++                    self.at(self.start() + i),
++                ),
++    {
+         let mut cells = Vec::with_capacity(self.cells.len());
+         let mut index = 0;
+-        while index < self.cells.len() {
++        while index < self.cells.len()
++            invariant
++                self.wf(),
++                index <= self.cells@.len(),
++                cells@.len() == index,
++                forall|i: int|
++                    0 <= i < index ==> (#[trigger] cells@[i]).0 == self.start() + i && is_cell(
++                        cells@[i].1,
++                        self.at(self.start() + i),
++                    ),
++            decreases self.cells@.len() - index,
++        {
+             cells.push((self.column_at(index), self.cells[index].unpack()));
+             index += 1;
+         }
+         cells
+     }
+ 
+-    pub(super) fn len(&self) -> usize {
++    pub(super) fn len(&self) -> (n: usize)
++        ensures
++            n == self.count(),
++    {
+         self.cells.len()
+     }
+ 
+-    pub(super) fn first_column(&self) -> i32 {
++    pub(super) fn first_column(&self) -> (column: i32)
++        ensures
++            column == self.start(),
++    {
+         self.first_column
+     }
+ 
+     /// `index` must be less than `len()`.
+-    pub(super) fn column_at(&self, index: usize) -> i32 {
++    pub(super) fn column_at(&self, index: usize) -> (column: i32)
++        requires
++            self.wf(),
++            index < self.count(),
++        ensures
++            column == self.start() + index,
++    {
+         self.first_column + index as i32
+     }
+ 
+     /// `index` must be less than `len()`.
+-    pub(super) fn cell_at(&self, index: usize) -> Cell {
++    pub(super) fn cell_at(&self, index: usize) -> (cell: Cell)
++        requires
++            index < self.count(),
++        ensures
++            is_cell(cell, self.at(self.start() + index)),
++    {
+         self.cells[index].unpack()
+     }
+ 
+     /// Where the column is among the cells.
+-    fn index_of(&self, column: i32) -> Option<usize> {
++    fn index_of(&self, column: i32) -> (index: Option<usize>)
++        requires
++            self.wf(),
++        ensures
++            match index {
++                Some(i) => i < self.cells@.len() && column == self.first_column + i,
++                None => !(self.first_column <= column < self.first_column + self.cells@.len()),
++            },
++    {
+         let index = column as i64 - self.first_column as i64;
+         if index >= 0 && index < self.cells.len() as i64 {
+             Some(index as usize)
+@@ -136,7 +355,14 @@ impl PackedRow {
+     }
+ 
+     /// How many cells are left of `column`.
+-    pub(super) fn n_before(&self, column: i32) -> usize {
++    pub(super) fn n_before(&self, column: i32) -> (n: usize)
++        requires
++            self.wf(),
++        ensures
++            n <= self.count(),
++            forall|i: int|
++                0 <= i < self.count() ==> (i < n <==> #[trigger] (self.start() + i) < column),
++    {
+         let n = column as i64 - self.first_column as i64;
+         if n <= 0 {
+             0
+@@ -147,14 +373,55 @@ impl PackedRow {
+         }
+     }
+ 
+-    pub(super) fn get(&self, column: i32) -> Option<Cell> {
++    pub(super) fn get(&self, column: i32) -> (found: Option<Cell>)
++        requires
++            self.wf(),
++        ensures
++            answers(found, self.at(column as int)),
++    {
+         let index = self.index_of(column)?;
+         Some(self.cells[index].unpack())
+     }
+ 
+     /// Puts a cell in the row if it can stay packed: `Ok` with the cell that
+     /// was there, or `Err` with the cell, the row unchanged.
+-    pub(super) fn try_insert(&mut self, column: i32, cell: Cell) -> Result<Option<Cell>, Cell> {
++    pub(super) fn try_insert(&mut self, column: i32, cell: Cell) -> (result: Result<
++        Option<Cell>,
++        Cell,
++    >)
++        requires
++            old(self).wf(),
++            old(self).count() < i32::MAX,
++        ensures
++            final(self).wf(),
++            final(self).start() == old(self).start(),
++            // It takes the cell exactly when the cell fits and the column is
++            // one of the row's or the one right after them.
++            result is Ok <==> plain(cell) is Some && old(self).start() <= column <= old(
++                self,
++            ).start() + old(self).count(),
++            final(self).count() == old(self).count() + if result is Ok && column == old(self).start()
++                + old(self).count() {
++                1int
++            } else {
++                0int
++            },
++            match result {
++                Ok(before) => {
++                    &&& answers(before, old(self).at(column as int))
++                    &&& forall|c: int| #[trigger]
++                        final(self).at(c) == if c == column {
++                            plain(cell)
++                        } else {
++                            old(self).at(c)
++                        }
++                },
++                Err(back) => {
++                    &&& back == cell
++                    &&& forall|c: int| #[trigger] final(self).at(c) == old(self).at(c)
++                },
++            },
++    {
+         let small = match SmallCell::pack(&cell) {
+             Some(small) => small,
+             None => return Err(cell),
+@@ -172,16 +439,71 @@ impl PackedRow {
+     }
+ 
+     /// Removes the cell at `column` if it is the last one.
+-    pub(super) fn pop_at(&mut self, column: i32) -> Option<Cell> {
++    pub(super) fn pop_at(&mut self, column: i32) -> (removed: Option<Cell>)
++        requires
++            old(self).wf(),
++        ensures
++            final(self).wf(),
++            final(self).start() == old(self).start(),
++            removed is Some <==> old(self).count() > 0 && column == old(self).start() + old(
++                self,
++            ).count() - 1,
++            removed is Some ==> answers(removed, old(self).at(column as int)),
++            final(self).count() == old(self).count() - if removed is Some {
++                1int
++            } else {
++                0int
++            },
++            forall|c: int| #[trigger]
++                final(self).at(c) == if removed is Some && c == column {
++                    None
++                } else {
++                    old(self).at(c)
++                },
++    {
+         let index = self.index_of(column)?;
+         if index + 1 != self.cells.len() {
+             return None;
+         }
+-        self.cells.pop().map(|small| small.unpack())
++        match self.cells.pop() {
++            Some(small) => Some(small.unpack()),
++            None => None,
++        }
+     }
+ 
+     /// Moves every cell by `delta` columns.
+-    pub(super) fn slide(&mut self, delta: i32) {
++    pub(super) fn slide(&mut self, delta: i32)
++        requires
++            old(self).wf(),
++            i32::MIN <= old(self).start() + delta <= i32::MAX,
++            old(self).start() + old(self).count() + delta <= i32::MAX + 1,
++        ensures
++            final(self).wf(),
++            final(self).start() == old(self).start() + delta,
++            final(self).count() == old(self).count(),
++            forall|c: int| #[trigger] final(self).at(c) == old(self).at(c - delta),
++    {
+         self.first_column += delta;
+     }
+ }
++
++/// The round trip: `unpack(pack(c)) == c`, for every cell that fits.
++#[cfg(verus_keep_ghost)]
++fn theorem_unpack_pack(cell: &Cell) -> (back: Option<Cell>)
++    ensures
++        back is Some <==> plain(*cell) is Some,
++        back matches Some(back) ==> same_cell(*cell, back),
++{
++    match SmallCell::pack(cell) {
++        Some(small) => {
++            let back = small.unpack();
++            proof {
++                lemma_plain_is_same(*cell, back);
++            }
++            Some(back)
++        },
++        None => None,
++    }
++}
++
++} // verus!
+diff --git a/base/src/string_index.rs b/base/src/string_index.rs
+index a339cc5b..bef76958 100644
+--- a/base/src/string_index.rs
++++ b/base/src/string_index.rs
+@@ -6,10 +6,311 @@
+ //!
+ //! [StringIndex::get]`(strings, text)` is then the largest position whose string
+ //! equals `text`, or `None` if there is none.
++//!
++//! Verified with Verus: see the `ensures` of each function.
+ 
+ use std::collections::hash_map::RandomState;
+ use std::hash::BuildHasher;
+ 
++use vstd::prelude::*;
++
++verus! {
++
++/// What the hasher answers. All that is assumed of it is that it is a function.
++uninterp spec fn hash_spec(hasher: RandomState, text: Seq<char>) -> u64;
++
++/// Trusted: a `RandomState` hashes equal texts equally.
++#[verifier::external_body]
++fn hash_text(hasher: &RandomState, text: &str) -> (hash: u64)
++    ensures
++        hash == hash_spec(*hasher, text@),
++{
++    hasher.hash_one(text)
++}
++
++/// The number of strings the proofs allow for, 2^28. Sizes stay within a 32 bit
++/// `usize` below it.
++#[allow(dead_code)] // used only by the specifications
++pub(crate) const MAX_STRINGS: usize = 0x1000_0000;
++
++/// How many slots are taken.
++spec fn taken(slots: Seq<u32>) -> nat
++    decreases slots.len(),
++{
++    if slots.len() == 0 {
++        0
++    } else {
++        taken(slots.drop_last()) + if slots.last() != 0 {
++            1nat
++        } else {
++            0nat
++        }
++    }
++}
++
++proof fn lemma_taken_update(slots: Seq<u32>, i: int, v: u32)
++    requires
++        0 <= i < slots.len(),
++    ensures
++        taken(slots.update(i, v)) == taken(slots) - (if slots[i] != 0 {
++            1int
++        } else {
++            0int
++        }) + (if v != 0 {
++            1int
++        } else {
++            0int
++        }),
++    decreases slots.len(),
++{
++    let t = slots.update(i, v);
++    if i == slots.len() - 1 {
++        assert(t.drop_last() =~= slots.drop_last());
++    } else {
++        assert(t.drop_last() =~= slots.drop_last().update(i, v));
++        lemma_taken_update(slots.drop_last(), i, v);
++    }
++}
++
++proof fn lemma_taken_zeros(slots: Seq<u32>)
++    requires
++        forall|i: int| 0 <= i < slots.len() ==> slots[i] == 0,
++    ensures
++        taken(slots) == 0,
++    decreases slots.len(),
++{
++    if slots.len() > 0 {
++        lemma_taken_zeros(slots.drop_last());
++    }
++}
++
++proof fn lemma_free_slot(slots: Seq<u32>)
++    requires
++        taken(slots) < slots.len(),
++    ensures
++        exists|i: int| 0 <= i < slots.len() && slots[i] == 0,
++    decreases slots.len(),
++{
++    if slots.last() != 0 {
++        lemma_free_slot(slots.drop_last());
++        let i = choose|i: int| 0 <= i < slots.drop_last().len() && slots.drop_last()[i] == 0;
++        assert(slots[i] == 0);
++    } else {
++        assert(slots[slots.len() - 1] == 0);
++    }
++}
++
++proof fn lemma_taken_prefix(slots: Seq<u32>, i: int)
++    requires
++        0 <= i <= slots.len(),
++    ensures
++        taken(slots.take(i)) <= taken(slots),
++    decreases slots.len(),
++{
++    if i < slots.len() {
++        assert(slots.drop_last().take(i) =~= slots.take(i));
++        lemma_taken_prefix(slots.drop_last(), i);
++    } else {
++        assert(slots.take(i) =~= slots);
++    }
++}
++
++/// Steps from slot `from` forward, around a table of `len` slots, to slot `to`.
++spec fn dist(len: int, from: int, to: int) -> int {
++    if to >= from {
++        to - from
++    } else {
++        len - from + to
++    }
++}
++
++/// The slot `steps` after `from`.
++spec fn after(len: int, from: int, steps: int) -> int {
++    if from + steps < len {
++        from + steps
++    } else {
++        from + steps - len
++    }
++}
++
++/// `len` is a power of two.
++spec fn pow2_size(len: usize) -> bool {
++    len > 0 && len & ((len - 1) as usize) == 0
++}
++
++/// Where the probe for `text` starts.
++spec fn home(hasher: RandomState, len: int, text: Seq<char>) -> int {
++    ((hash_spec(hasher, text) as usize) & ((len - 1) as usize)) as int
++}
++
++/// The text of the string that the entry of a taken slot points at.
++spec fn text_at(strings: Seq<String>, entry: u32) -> Seq<char> {
++    strings[entry - 1]@
++}
++
++/// Every slot that a probe for `text` passes before it reaches `end` is taken
++/// by another text.
++spec fn passes(
++    slots: Seq<u32>,
++    strings: Seq<String>,
++    hasher: RandomState,
++    text: Seq<char>,
++    end: int,
++) -> bool {
++    let len = slots.len() as int;
++    let start = home(hasher, len, text);
++    forall|t: int|
++        0 <= t < len && #[trigger] dist(len, start, t) < dist(len, start, end) ==> slots[t] != 0
++            && text_at(strings, slots[t]) != text
++}
++
++/// The entries are among the first `n` strings, and a probe for the text of
++/// each reaches it.
++spec fn table(slots: Seq<u32>, strings: Seq<String>, hasher: RandomState, n: int) -> bool {
++    &&& forall|s: int| 0 <= s < slots.len() && #[trigger] slots[s] != 0 ==> slots[s] - 1 < n
++    &&& forall|s: int|
++        0 <= s < slots.len() && #[trigger] slots[s] != 0 ==> passes(
++            slots,
++            strings,
++            hasher,
++            text_at(strings, slots[s]),
++            s,
++        )
++}
++
++proof fn lemma_home(hasher: RandomState, len: usize, text: Seq<char>)
++    requires
++        len > 0,
++    ensures
++        0 <= home(hasher, len as int, text) < len,
++{
++    let h = hash_spec(hasher, text) as usize;
++    let mask = (len - 1) as usize;
++    assert(h & mask <= mask) by (bit_vector);
++}
++
++proof fn lemma_next(len: usize, slot: usize)
++    requires
++        pow2_size(len),
++        slot < len,
++    ensures
++        ((slot + 1) as usize) & ((len - 1) as usize) == after(len as int, slot as int, 1),
++{
++    let mask = (len - 1) as usize;
++    assert(((slot + 1) as usize) & mask == if slot == mask {
++        0usize
++    } else {
++        (slot + 1) as usize
++    }) by (bit_vector)
++        requires
++            len & ((len - 1) as usize) == 0,
++            mask == (len - 1) as usize,
++            slot < len,
++    ;
++}
++
++/// Two taken slots of a table never hold the same text.
++proof fn lemma_distinct(
++    slots: Seq<u32>,
++    strings: Seq<String>,
++    hasher: RandomState,
++    n: int,
++    a: int,
++    b: int,
++)
++    requires
++        table(slots, strings, hasher, n),
++        slots.len() <= usize::MAX,
++        0 <= a < slots.len(),
++        0 <= b < slots.len(),
++        slots[a] != 0,
++        slots[b] != 0,
++        text_at(strings, slots[a]) == text_at(strings, slots[b]),
++    ensures
++        a == b,
++{
++    let len = slots.len() as int;
++    let text = text_at(strings, slots[a]);
++    lemma_home(hasher, slots.len() as usize, text);
++    let start = home(hasher, len, text);
++    assert(passes(slots, strings, hasher, text, a));
++    assert(passes(slots, strings, hasher, text, b));
++    if dist(len, start, a) < dist(len, start, b) {
++        assert(text_at(strings, slots[a]) != text);
++    } else if dist(len, start, b) < dist(len, start, a) {
++        assert(text_at(strings, slots[b]) != text);
++    }
++}
++
++/// Writing an entry into the free slot its probe ends at keeps a table.
++proof fn lemma_place(
++    slots: Seq<u32>,
++    strings: Seq<String>,
++    hasher: RandomState,
++    n: int,
++    slot: int,
++    entry: u32,
++)
++    requires
++        table(slots, strings, hasher, n),
++        0 < slots.len() <= usize::MAX,
++        0 <= slot < slots.len(),
++        slots[slot] == 0,
++        entry != 0,
++        entry - 1 < n,
++        passes(slots, strings, hasher, text_at(strings, entry), slot),
++    ensures
++        table(slots.update(slot, entry), strings, hasher, n),
++{
++    let new = slots.update(slot, entry);
++    let len = slots.len() as int;
++    assert forall|s: int| 0 <= s < new.len() && #[trigger] new[s] != 0 implies passes(
++        new,
++        strings,
++        hasher,
++        text_at(strings, new[s]),
++        s,
++    ) by {
++        let t_s = text_at(strings, new[s]);
++        lemma_home(hasher, slots.len() as usize, t_s);
++        let start = home(hasher, len, t_s);
++        if s != slot {
++            assert(new[s] == slots[s]);
++            assert(slots[s] != 0);
++        }
++        assert(passes(slots, strings, hasher, t_s, s));
++        assert forall|t: int|
++            0 <= t < len && #[trigger] dist(len, start, t) < dist(len, start, s) implies new[t] != 0
++                && text_at(strings, new[t]) != t_s by {
++            assert(slots[t] != 0);
++        }
++    }
++}
++
++/// `entry` is among the first `end` slots of `slots`.
++spec fn among(slots: Seq<u32>, end: int, entry: u32) -> bool {
++    exists|j: int| 0 <= j < end && #[trigger] slots[j] == entry
++}
++
++/// Some slot holds the text of string `p`, at position `p` or later.
++spec fn holds(slots: Seq<u32>, strings: Seq<String>, p: int) -> bool {
++    exists|s: int|
++        0 <= s < slots.len() && #[trigger] slots[s] != 0 && slots[s] - 1 >= p && text_at(
++            strings,
++            slots[s],
++        ) == strings[p]@
++}
++
++/// `found` is the largest position in `strings` whose string is `text`, or
++/// `None` if there is none.
++pub(crate) open spec fn is_last(strings: Seq<String>, text: Seq<char>, found: Option<usize>) -> bool {
++    match found {
++        Some(q) => q < strings.len() && strings[q as int]@ == text && forall|r: int|
++            q < r < strings.len() ==> (#[trigger] strings[r])@ != text,
++        None => forall|r: int| 0 <= r < strings.len() ==> (#[trigger] strings[r])@ != text,
++    }
++}
++
+ pub(crate) struct StringIndex {
+     /// Open addressing with linear probing. 0 is a free slot, anything else is
+     /// a position plus one. The length is zero or a power of two, and at most
+@@ -20,7 +321,26 @@ pub(crate) struct StringIndex {
+ }
+ 
+ impl StringIndex {
+-    pub(crate) fn new() -> Self {
++    /// The index is that of the first `n` of `strings`.
++    pub(crate) closed spec fn indexes(&self, strings: Seq<String>, n: int) -> bool {
++        &&& 0 <= n <= strings.len()
++        &&& n <= MAX_STRINGS
++        &&& self.used == taken(self.slots@)
++        &&& self.used <= n
++        &&& self.slots@.len() <= 4 * n + 8
++        &&& self.slots@.len() == 0 ==> n == 0 && self.used == 0
++        &&& self.slots@.len() > 0 ==> {
++            &&& pow2_size(self.slots@.len() as usize)
++            &&& self.used * 4 <= self.slots@.len() * 3
++        }
++        &&& table(self.slots@, strings, self.hasher, n)
++        &&& forall|p: int| 0 <= p < n ==> #[trigger] holds(self.slots@, strings, p)
++    }
++
++    pub(crate) fn new() -> (index: Self)
++        ensures
++            forall|strings: Seq<String>| #[trigger] index.indexes(strings, 0),
++    {
+         StringIndex {
+             slots: Vec::new(),
+             used: 0,
+@@ -28,10 +348,21 @@ impl StringIndex {
+         }
+     }
+ 
+-    pub(crate) fn from_strings(strings: &[String]) -> Self {
++    pub(crate) fn from_strings(strings: &[String]) -> (index: Self)
++        requires
++            strings@.len() <= MAX_STRINGS,
++        ensures
++            index.indexes(strings@, strings@.len() as int),
++    {
+         let mut index = StringIndex::new();
+         let mut position = 0;
+-        while position < strings.len() {
++        assert(index.indexes(strings@, 0));
++        while position < strings.len()
++            invariant
++                position <= strings@.len() <= MAX_STRINGS,
++                index.indexes(strings@, position as int),
++            decreases strings@.len() - position,
++        {
+             index.insert(strings, position);
+             position += 1;
+         }
+@@ -40,23 +371,108 @@ impl StringIndex {
+ 
+     /// The slot that has a string equal to `text`, or else the free slot where
+     /// it would go. `slots` must not be empty.
+-    fn probe(&self, strings: &[String], text: &str) -> usize {
+-        let mask = self.slots.len() - 1;
+-        let mut slot = self.hasher.hash_one(text) as usize & mask;
+-        loop {
++    fn probe(&self, strings: &[String], text: &str) -> (slot: usize)
++        requires
++            pow2_size(self.slots@.len() as usize),
++            taken(self.slots@) < self.slots@.len(),
++            forall|s: int|
++                0 <= s < self.slots@.len() && #[trigger] self.slots@[s] != 0 ==> self.slots@[s] - 1
++                    < strings@.len(),
++        ensures
++            slot < self.slots@.len(),
++            self.slots@[slot as int] != 0 ==> text_at(strings@, self.slots@[slot as int]) == text@,
++            passes(self.slots@, strings@, self.hasher, text@, slot as int),
++    {
++        let n_slots = self.slots.len();
++        let mask = n_slots - 1;
++        let mut slot = hash_text(&self.hasher, text) as usize & mask;
++        let ghost len = self.slots@.len() as int;
++        let ghost start = slot as int;
++        proof {
++            lemma_home(self.hasher, self.slots@.len() as usize, text@);
++            lemma_free_slot(self.slots@);
++        }
++        let ghost free = choose|i: int| 0 <= i < self.slots@.len() && self.slots@[i] == 0;
++        loop
++            invariant
++                len == self.slots@.len(),
++                len == n_slots,
++                pow2_size(self.slots@.len() as usize),
++                mask == len - 1,
++                slot < len,
++                start == home(self.hasher, len, text@),
++                0 <= start < len,
++                0 <= free < len,
++                self.slots@[free] == 0,
++                dist(len, start, slot as int) <= dist(len, start, free),
++                passes(self.slots@, strings@, self.hasher, text@, slot as int),
++                forall|s: int|
++                    0 <= s < self.slots@.len() && #[trigger] self.slots@[s] != 0 ==> self.slots@[s]
++                        - 1 < strings@.len(),
++            decreases dist(len, start, free) - dist(len, start, slot as int),
++        {
+             let entry = self.slots[slot];
+-            if entry == 0 || strings[entry as usize - 1] == text {
++            if entry == 0 || strings[entry as usize - 1].as_str() == text {
+                 return slot;
+             }
++            let ghost before = slot as int;
++            proof {
++                lemma_next(self.slots@.len() as usize, slot);
++            }
+             slot = (slot + 1) & mask;
++            proof {
++                assert(before != free);
++                assert(dist(len, start, slot as int) == dist(len, start, before) + 1);
++                assert forall|t: int|
++                    0 <= t < len && #[trigger] dist(len, start, t) < dist(
++                        len,
++                        start,
++                        slot as int,
++                    ) implies self.slots@[t] != 0 && text_at(strings@, self.slots@[t]) != text@ by {
++                    if dist(len, start, t) == dist(len, start, before) {
++                        assert(t == before);
++                    }
++                }
++            }
+         }
+     }
+ 
+-    pub(crate) fn get(&self, strings: &[String], text: &str) -> Option<usize> {
++    pub(crate) fn get(&self, strings: &[String], text: &str) -> (found: Option<usize>)
++        requires
++            self.indexes(strings@, strings@.len() as int),
++        ensures
++            is_last(strings@, text@, found),
++    {
+         if self.slots.is_empty() {
+             return None;
+         }
+-        let entry = self.slots[self.probe(strings, text)];
++        let slot = self.probe(strings, text);
++        let entry = self.slots[slot];
++        proof {
++            let slots = self.slots@;
++            let len = slots.len() as int;
++            lemma_home(self.hasher, slots.len() as usize, text@);
++            let start = home(self.hasher, len, text@);
++            assert forall|r: int| 0 <= r < strings@.len() && (#[trigger] strings@[r])@ == text@
++                implies entry != 0 && r <= entry - 1 by {
++                assert(holds(slots, strings@, r));
++                let s = choose|s: int|
++                    0 <= s < slots.len() && #[trigger] slots[s] != 0 && slots[s] - 1 >= r
++                        && text_at(strings@, slots[s]) == strings@[r]@;
++                if entry == 0 {
++                    assert(passes(slots, strings@, self.hasher, text@, s));
++                    if dist(len, start, s) < dist(len, start, slot as int) {
++                        assert(text_at(strings@, slots[s]) != text@);
++                    } else if dist(len, start, slot as int) < dist(len, start, s) {
++                        assert(slots[slot as int] != 0);
++                    }
++                    assert(s == slot);
++                } else {
++                    lemma_distinct(slots, strings@, self.hasher, strings@.len() as int, s,
++                        slot as int);
++                }
++            }
++        }
+         if entry == 0 {
+             None
+         } else {
+@@ -66,32 +482,223 @@ impl StringIndex {
+ 
+     /// Records `strings[position]`, in place of an equal string if there is one.
+     /// `position` must be less than `u32::MAX`.
+-    pub(crate) fn insert(&mut self, strings: &[String], position: usize) {
++    pub(crate) fn insert(&mut self, strings: &[String], position: usize)
++        requires
++            position < strings@.len(),
++            position < MAX_STRINGS,
++            old(self).indexes(strings@, position as int),
++        ensures
++            final(self).indexes(strings@, position + 1),
++    {
+         if (self.used + 1) * 4 > self.slots.len() * 3 {
+-            self.grow(strings);
++            self.grow(strings, Ghost(position as int));
+         }
+-        let slot = self.probe(strings, &strings[position]);
++        let ghost slots = self.slots@;
++        let ghost n = position as int;
++        let slot = self.probe(strings, strings[position].as_str());
++        let ghost was = slots[slot as int];
+         if self.slots[slot] == 0 {
+             self.used += 1;
+         }
+         self.slots[slot] = position as u32 + 1;
++        proof {
++            let new = self.slots@;
++            let new_entry = (position + 1) as u32;
++            let text = strings@[n]@;
++            assert(new =~= slots.update(slot as int, new_entry));
++            lemma_taken_update(slots, slot as int, new_entry);
++            assert(text_at(strings@, new_entry) == text);
++            assert forall|s: int| 0 <= s < new.len() && #[trigger] new[s] != 0 implies passes(
++                new,
++                strings@,
++                self.hasher,
++                text_at(strings@, new[s]),
++                s,
++            ) by {
++                let t_s = text_at(strings@, new[s]);
++                let len = new.len() as int;
++                lemma_home(self.hasher, new.len() as usize, t_s);
++                let start = home(self.hasher, len, t_s);
++                if s == slot {
++                    assert(passes(slots, strings@, self.hasher, text, s));
++                } else {
++                    assert(new[s] == slots[s]);
++                    assert(passes(slots, strings@, self.hasher, t_s, s));
++                }
++                assert forall|t: int|
++                    0 <= t < len && #[trigger] dist(len, start, t) < dist(len, start, s) implies new[t]
++                        != 0 && text_at(strings@, new[t]) != t_s by {
++                    assert(slots[t] != 0 && text_at(strings@, slots[t]) != t_s) by {
++                        if s == slot {
++                            assert(passes(slots, strings@, self.hasher, text, s));
++                        } else {
++                            assert(passes(slots, strings@, self.hasher, t_s, s));
++                        }
++                    }
++                    if t == slot {
++                        // It held this text before, or nothing.
++                        assert(text_at(strings@, was) == text);
++                    }
++                }
++            }
++            assert forall|p: int| 0 <= p < n + 1 implies #[trigger] holds(new, strings@, p) by {
++                if p == n {
++                    assert(new[slot as int] != 0);
++                } else {
++                    assert(holds(slots, strings@, p));
++                    let s = choose|s: int|
++                        0 <= s < slots.len() && #[trigger] slots[s] != 0 && slots[s] - 1 >= p
++                            && text_at(strings@, slots[s]) == strings@[p]@;
++                    if s == slot {
++                        assert(new[s] != 0);
++                    } else {
++                        assert(new[s] == slots[s]);
++                    }
++                }
++            }
++        }
+     }
+ 
+-    fn grow(&mut self, strings: &[String]) {
++    #[verifier::spinoff_prover]
++    #[verifier::rlimit(60)]
++    fn grow(&mut self, strings: &[String], Ghost(n): Ghost<int>)
++        requires
++            old(self).indexes(strings@, n),
++            n < MAX_STRINGS,
++            (old(self).used + 1) * 4 > old(self).slots@.len() * 3,
++        ensures
++            final(self).used == old(self).used,
++            final(self).hasher == old(self).hasher,
++            (final(self).used + 1) * 4 <= final(self).slots@.len() * 3,
++            final(self).slots@.len() <= 4 * (n + 1) + 8,
++            pow2_size(final(self).slots@.len() as usize),
++            taken(final(self).slots@) == final(self).used,
++            table(final(self).slots@, strings@, final(self).hasher, n),
++            forall|p: int| 0 <= p < n ==> #[trigger] holds(final(self).slots@, strings@, p),
++    {
+         let size = if self.slots.is_empty() {
+             8
+         } else {
+             self.slots.len() * 2
+         };
+-        let old = std::mem::replace(&mut self.slots, vec![0; size]);
++        proof {
++            if self.slots@.len() == 0 {
++                assert(8usize & 7 == 0) by (bit_vector);
++            } else {
++                let len = self.slots@.len() as usize;
++                assert(((len * 2) as usize) & ((len * 2 - 1) as usize) == 0) by (bit_vector)
++                    requires
++                        len & ((len - 1) as usize) == 0,
++                        0 < len < 0x8000_0000usize,
++                ;
++            }
++        }
++        let prior = std::mem::replace(&mut self.slots, vec![0; size]);
++        let ghost hasher = self.hasher;
++        proof {
++            lemma_taken_zeros(self.slots@);
++            assert(prior@.take(0) =~= Seq::<u32>::empty());
++        }
+         let mut i = 0;
+-        while i < old.len() {
+-            let entry = old[i];
++        while i < prior.len()
++            invariant
++                i <= prior@.len(),
++                self.hasher == hasher,
++                self.used == old(self).used,
++                prior@ == old(self).slots@,
++                old(self).indexes(strings@, n),
++                hasher == old(self).hasher,
++                self.slots@.len() == size,
++                pow2_size(size),
++                self.used < size,
++                taken(self.slots@) == taken(prior@.take(i as int)),
++                table(self.slots@, strings@, hasher, n),
++                // Every entry here was moved from `prior`, and every one moved is here.
++                forall|s: int|
++                    0 <= s < size && #[trigger] self.slots@[s] != 0 ==> among(
++                        prior@,
++                        i as int,
++                        self.slots@[s],
++                    ),
++                forall|j: int|
++                    0 <= j < i && #[trigger] prior@[j] != 0 ==> among(
++                        self.slots@,
++                        size as int,
++                        prior@[j],
++                    ),
++            decreases prior@.len() - i,
++        {
++            let entry = prior[i];
++            proof {
++                assert(prior@.take(i + 1).drop_last() =~= prior@.take(i as int));
++                lemma_taken_prefix(prior@, i + 1);
++            }
+             if entry != 0 {
+-                let slot = self.probe(strings, &strings[entry as usize - 1]);
++                assert(prior@[i as int] != 0);
++                assert(entry - 1 < n);
++                let slot = self.probe(strings, strings[entry as usize - 1].as_str());
++                let ghost slots = self.slots@;
++                proof {
++                    // The slot is free: the texts of `prior` are distinct.
++                    if slots[slot as int] != 0 {
++                        assert(among(prior@, i as int, slots[slot as int]));
++                        let j = choose|j: int|
++                            0 <= j < i && #[trigger] prior@[j] == slots[slot as int];
++                        lemma_distinct(prior@, strings@, hasher, n, j, i as int);
++                    }
++                }
+                 self.slots[slot] = entry;
++                proof {
++                    let new = self.slots@;
++                    assert(new =~= slots.update(slot as int, entry));
++                    lemma_taken_update(slots, slot as int, entry);
++                    lemma_place(slots, strings@, hasher, n, slot as int, entry);
++                    assert forall|s: int| 0 <= s < size && #[trigger] new[s] != 0 implies among(
++                        prior@,
++                        i + 1,
++                        new[s],
++                    ) by {
++                        if s == slot {
++                            assert(prior@[i as int] == new[s]);
++                        } else {
++                            assert(slots[s] != 0);
++                            assert(among(prior@, i as int, slots[s]));
++                            let j = choose|j: int| 0 <= j < i && #[trigger] prior@[j] == slots[s];
++                            assert(prior@[j] == new[s]);
++                        }
++                    }
++                    assert forall|j: int| 0 <= j < i + 1 && #[trigger] prior@[j] != 0 implies among(
++                        new,
++                        size as int,
++                        prior@[j],
++                    ) by {
++                        if j == i {
++                            assert(new[slot as int] == prior@[j]);
++                        } else {
++                            assert(among(slots, size as int, prior@[j]));
++                            let s = choose|s: int| 0 <= s < size && #[trigger] slots[s] == prior@[j];
++                            assert(new[s] == prior@[j]);
++                        }
++                    }
++                }
+             }
+             i += 1;
+         }
++        proof {
++            assert(prior@.take(i as int) =~= prior@);
++            assert forall|p: int| 0 <= p < n implies #[trigger] holds(self.slots@, strings@, p) by {
++                assert(holds(prior@, strings@, p));
++                let j = choose|j: int|
++                    0 <= j < prior@.len() && #[trigger] prior@[j] != 0 && prior@[j] - 1 >= p && text_at(
++                        strings@,
++                        prior@[j],
++                    ) == strings@[p]@;
++                assert(among(self.slots@, size as int, prior@[j]));
++                let s = choose|s: int| 0 <= s < size && #[trigger] self.slots@[s] == prior@[j];
++                assert(self.slots@[s] != 0);
++            }
++        }
+     }
+ }
++
++} // verus!
+diff --git a/base/src/user_model/clipboard.rs b/base/src/user_model/clipboard.rs
+index 6f3b0678..86e42627 100644
+--- a/base/src/user_model/clipboard.rs
++++ b/base/src/user_model/clipboard.rs
+@@ -781,18 +781,12 @@ impl<'a> UserModel<'a> {
+         self.remove_merges_replaced_by_paste(&paste_area, &[], &mut diff_list)?;
+ 
+         // Capture old values BEFORE clearing so undo can restore them correctly.
+-        let mut old_cells = OldCells::default();
+-        {
++        let mut old_cells = {
+             let ws = self.model.workbook.worksheet(sheet)?;
+-            for r in area.row..area.row + height {
+-                for c in area.column..area.column + max_width {
+-                    if let Some(cell) = ws.cell(r, c) {
+-                        old_cells.push(r, c, cell.into_owned());
+-                    }
+-                }
+-            }
+-        }
+-        old_cells.start_reading();
++            OldCells::collect(area.row, area.column, height, max_width, |r, c| {
++                ws.cell(r, c).map(Cow::into_owned)
++            })
++        };
+ 
+         // Clearing the target area also removes its links: capture them for undo
+         diff_list.extend(self.range_link_diffs(&paste_area)?);
+diff --git a/base/src/user_model/history.rs b/base/src/user_model/history.rs
+index a707d1ac..23ffac88 100644
+--- a/base/src/user_model/history.rs
++++ b/base/src/user_model/history.rs
+@@ -2,7 +2,10 @@ use std::collections::HashMap;
+ 
+ use bitcode::{Decode, Encode};
+ 
+-use super::packed_list::{Change, PackedList};
++use vstd::prelude::*;
++
++#[allow(unused_imports)] // `Item` is used only by the specifications
++use super::packed_list::{Change, Item, PackedList};
+ 
+ use crate::{
+     actions::DisplacedFormula,
+@@ -375,70 +378,208 @@ pub(crate) enum Diff {
+ 
+ pub(crate) type DiffList = Vec<Diff>;
+ 
++verus! {
++
++/// The stored form of `diff`: a cell edit taken apart, anything else kept whole.
++pub(crate) open spec fn stores(item: Item<Diff, Cell>, diff: Diff) -> bool {
++    ||| item == Item::<Diff, Cell>::Other(diff)
++    ||| match diff {
++        Diff::SetCellValue { sheet, row, column, new_value, old_value } => item == Item::<
++            Diff,
++            Cell,
++        >::Edit {
++            sheet,
++            row,
++            column,
++            value: new_value@,
++            old: match *old_value {
++                None => None,
++                Some(cell) => Some(Box::new(cell)),
++            },
++        },
++        _ => false,
++    }
++}
++
++/// What "the same diff" means. A cell edit comes back with equal sheet, row and
++/// column, the same characters as new value, and as old value nothing or a
++/// clone of the cell. A diff of another kind, or an edit kept whole, comes back
++/// as a clone.
++#[verifier::prophetic]
++pub(crate) open spec fn same_diff(a: Diff, b: Diff) -> bool {
++    ||| cloned::<Diff>(a, b)
++    ||| match a {
++        Diff::SetCellValue { sheet, row, column, new_value, old_value } => match b {
++            Diff::SetCellValue {
++                sheet: s,
++                row: r,
++                column: c,
++                new_value: v,
++                old_value: o,
++            } => {
++                &&& s == sheet
++                &&& r == row
++                &&& c == column
++                &&& v@ == new_value@
++                &&& match *old_value {
++                    None => *o is None,
++                    Some(cell) => (*o) is Some && cloned::<Cell>(cell, (*o)->0),
++                }
++            },
++            _ => false,
++        },
++        _ => false,
++    }
++}
++
++/// What comes out of the stored form of `diff` is the same diff.
++#[verifier::prophetic]
++pub(crate) open spec fn restores(item: Item<Diff, Cell>, diff: Diff) -> bool {
++    match item {
++        Item::Other(other) => cloned::<Diff>(other, diff),
++        Item::Edit { sheet, row, column, value, old } => match diff {
++            Diff::SetCellValue { sheet: s, row: r, column: c, new_value: v, old_value: o } => {
++                &&& s == sheet
++                &&& r == row
++                &&& c == column
++                &&& v@ == value
++                &&& match old {
++                    None => *o is None,
++                    Some(cell) => (*o) is Some && cloned::<Cell>(*cell, (*o)->0),
++                }
++            },
++            _ => false,
++        },
++    }
++}
++
++/// The round trip: a diff stored and restored is the same diff.
++proof fn lemma_round_trip(diff: Diff, item: Item<Diff, Cell>, back: Diff)
++    requires
++        stores(item, diff),
++        restores(item, back),
++    ensures
++        same_diff(diff, back),
++{
++}
++
+ /// A [DiffList] in its compact form, as the history keeps it.
+ pub(crate) struct PackedDiffs(PackedList<Diff, Cell>);
+ 
+ impl PackedDiffs {
+-    pub(crate) fn new() -> Self {
++    /// The list as a sequence of stored diffs.
++    pub(crate) closed spec fn view(&self) -> Seq<Item<Diff, Cell>> {
++        self.0.view()
++    }
++
++    pub(crate) closed spec fn wf(&self) -> bool {
++        self.0.wf()
++    }
++
++    pub(crate) fn new() -> (diffs: Self)
++        ensures
++            diffs.wf(),
++            diffs.view().len() == 0,
++    {
+         PackedDiffs(PackedList::new())
+     }
+ 
+-    pub(crate) fn len(&self) -> usize {
++    pub(crate) fn len(&self) -> (n: usize)
++        ensures
++            n == self.view().len(),
++    {
+         self.0.len()
+     }
+ 
+-    pub(crate) fn push(&mut self, diff: Diff) {
+-        self.0.push(match diff {
++    pub(crate) fn push(&mut self, diff: Diff)
++        requires
++            old(self).wf(),
++        ensures
++            final(self).wf(),
++            final(self).view().len() == old(self).view().len() + 1,
++            final(self).view().drop_last() == old(self).view(),
++            stores(final(self).view().last(), diff),
++    {
++        let change = match diff {
+             Diff::SetCellValue {
+                 sheet,
+                 row,
+                 column,
+                 new_value,
+                 old_value,
+-            } if self.0.fits(new_value.len()) => Change::Edit {
++            } if self.0.fits(new_value.as_str().as_bytes().len()) => Change::Edit {
+                 sheet,
+                 row,
+                 column,
+                 value: new_value,
+-                old: (*old_value).map(Box::new),
++                old: match *old_value {
++                    Some(cell) => Some(Box::new(cell)),
++                    None => None,
++                },
+             },
+             other => Change::Other(other),
+-        });
++        };
++        self.0.push(change);
++        assert(self.view().drop_last() =~= old(self).view());
+     }
+ 
+     /// The diff at `index`, which must be less than `len()`.
+-    pub(crate) fn get(&self, index: usize) -> Diff {
++    pub(crate) fn get(&self, index: usize) -> (diff: Diff)
++        requires
++            self.wf(),
++            index < self.view().len(),
++        ensures
++            restores(self.view()[index as int], diff),
++    {
+         match self.0.get(index) {
+-            Change::Edit {
+-                sheet,
+-                row,
+-                column,
+-                value,
+-                old,
+-            } => Diff::SetCellValue {
++            Change::Edit { sheet, row, column, value, old } => Diff::SetCellValue {
+                 sheet,
+                 row,
+                 column,
+                 new_value: value,
+-                old_value: Box::new(old.map(|cell| *cell)),
++                old_value: Box::new(
++                    match old {
++                        Some(cell) => Some(*cell),
++                        None => None,
++                    },
++                ),
+             },
+             Change::Other(diff) => diff,
+         }
+     }
+ 
+-    pub(crate) fn to_diff_list(&self) -> DiffList {
++    pub(crate) fn to_diff_list(&self) -> (list: DiffList)
++        requires
++            self.wf(),
++        ensures
++            list@.len() == self.view().len(),
++            forall|i: int| 0 <= i < list@.len() ==> restores(self.view()[i], #[trigger] list@[i]),
++    {
+         let mut list = Vec::with_capacity(self.len());
+-        for index in 0..self.len() {
++        for index in 0..self.len()
++            invariant
++                self.wf(),
++                list@.len() == index,
++                forall|i: int| 0 <= i < index ==> restores(self.view()[i], #[trigger] list@[i]),
++        {
+             list.push(self.get(index));
+         }
+         list
+     }
+ 
+-    pub(crate) fn finish(&mut self) {
++    pub(crate) fn finish(&mut self)
++        requires
++            old(self).wf(),
++        ensures
++            final(self).wf(),
++            final(self).view() == old(self).view(),
++    {
+         self.0.finish();
+     }
+ }
+ 
++} // verus!
++
+ #[derive(Default)]
+ pub(crate) struct History {
+     pub(crate) undo_stack: Vec<PackedDiffs>,
+diff --git a/base/src/user_model/old_cells.rs b/base/src/user_model/old_cells.rs
+index 705508fe..c44b1a0b 100644
+--- a/base/src/user_model/old_cells.rs
++++ b/base/src/user_model/old_cells.rs
+@@ -2,41 +2,328 @@
+ //!
+ //! They are collected in target order (by row, then by column) and asked for
+ //! in that same order. Only cells that exist take memory.
++//!
++//! Verified with Verus: see the `ensures` of each function.
++
++use vstd::prelude::*;
+ 
+ use crate::types::Cell;
+ 
+-#[derive(Default)]
++verus! {
++
++/// (row, column) `a` comes before `b`.
++pub(crate) open spec fn before(a: (i32, i32), b: (i32, i32)) -> bool {
++    a.0 < b.0 || (a.0 == b.0 && a.1 < b.1)
++}
++
++pub(crate) open spec fn key(e: (i32, i32, Cell)) -> (i32, i32) {
++    (e.0, e.1)
++}
++
++pub(crate) open spec fn increasing(s: Seq<(i32, i32, Cell)>) -> bool {
++    forall|i: int, j: int| 0 <= i < j < s.len() ==> before(key(#[trigger] s[i]), key(#[trigger] s[j]))
++}
++
++pub(crate) open spec fn decreasing(s: Seq<(i32, i32, Cell)>) -> bool {
++    forall|i: int, j: int| 0 <= i < j < s.len() ==> before(key(#[trigger] s[j]), key(#[trigger] s[i]))
++}
++
++pub(crate) open spec fn has(s: Seq<(i32, i32, Cell)>, k: (i32, i32)) -> bool {
++    exists|i: int| 0 <= i < s.len() && key(#[trigger] s[i]) == k
++}
++
++/// The cell held for position `k`.
++pub(crate) open spec fn lookup(s: Seq<(i32, i32, Cell)>, k: (i32, i32)) -> Option<Cell> {
++    if has(s, k) {
++        Some(s[choose|i: int| 0 <= i < s.len() && key(#[trigger] s[i]) == k].2)
++    } else {
++        None
++    }
++}
++
++/// With distinct positions, an entry is what `lookup` finds at its position.
++proof fn lemma_lookup_at(s: Seq<(i32, i32, Cell)>, i: int)
++    requires
++        increasing(s) || decreasing(s),
++        0 <= i < s.len(),
++    ensures
++        lookup(s, key(s[i])) == Some(s[i].2),
++{
++    let k = key(s[i]);
++    assert(has(s, k));
++    let j = choose|j: int| 0 <= j < s.len() && key(#[trigger] s[j]) == k;
++    if i < j {
++        assert(before(key(s[i]), key(s[j])) || before(key(s[j]), key(s[i])));
++    } else if j < i {
++        assert(before(key(s[j]), key(s[i])) || before(key(s[i]), key(s[j])));
++    }
++}
++
++proof fn lemma_push(s: Seq<(i32, i32, Cell)>, e: (i32, i32, Cell))
++    requires
++        increasing(s),
++        forall|i: int| 0 <= i < s.len() ==> before(key(#[trigger] s[i]), key(e)),
++    ensures
++        increasing(s.push(e)),
++        forall|k: (i32, i32)| #[trigger]
++            lookup(s.push(e), k) == if k == key(e) {
++                Some(e.2)
++            } else {
++                lookup(s, k)
++            },
++{
++    let t = s.push(e);
++    assert(increasing(t));
++    assert forall|k: (i32, i32)| #[trigger]
++        lookup(t, k) == if k == key(e) {
++            Some(e.2)
++        } else {
++            lookup(s, k)
++        } by {
++        if k == key(e) {
++            lemma_lookup_at(t, s.len() as int);
++        } else if has(s, k) {
++            let i = choose|i: int| 0 <= i < s.len() && key(#[trigger] s[i]) == k;
++            assert(t[i] == s[i]);
++            lemma_lookup_at(t, i);
++            lemma_lookup_at(s, i);
++        } else if has(t, k) {
++            let i = choose|i: int| 0 <= i < t.len() && key(#[trigger] t[i]) == k;
++            assert(s[i] == t[i]);
++        }
++    }
++}
++
++/// Dropping the last of a decreasing list removes exactly its position.
++proof fn lemma_drop_last(s: Seq<(i32, i32, Cell)>)
++    requires
++        decreasing(s),
++        s.len() > 0,
++    ensures
++        decreasing(s.drop_last()),
++        forall|k: (i32, i32)|
++            k != key(s.last()) ==> #[trigger] lookup(s.drop_last(), k) == lookup(s, k),
++{
++    let t = s.drop_last();
++    assert(decreasing(t));
++    assert forall|k: (i32, i32)| k != key(s.last()) implies #[trigger] lookup(t, k) == lookup(
++        s,
++        k,
++    ) by {
++        if has(t, k) {
++            let i = choose|i: int| 0 <= i < t.len() && key(#[trigger] t[i]) == k;
++            assert(s[i] == t[i]);
++            lemma_lookup_at(t, i);
++            lemma_lookup_at(s, i);
++        } else if has(s, k) {
++            let i = choose|i: int| 0 <= i < s.len() && key(#[trigger] s[i]) == k;
++            assert(t[i] == s[i]);
++        }
++    }
++}
++
+ pub(crate) struct OldCells {
+     /// In push order until [OldCells::start_reading], then in reverse.
+     cells: Vec<(i32, i32, Cell)>,
+ }
+ 
+ impl OldCells {
++    pub(crate) closed spec fn entries(&self) -> Seq<(i32, i32, Cell)> {
++        self.cells@
++    }
++
+     /// Positions must be pushed in strictly increasing (row, column) order.
+-    pub(crate) fn push(&mut self, row: i32, column: i32, cell: Cell) {
++    pub(crate) fn push(&mut self, row: i32, column: i32, cell: Cell)
++        requires
++            increasing(old(self).entries()),
++            forall|i: int|
++                0 <= i < old(self).entries().len() ==> before(
++                    key(#[trigger] old(self).entries()[i]),
++                    (row, column),
++                ),
++        ensures
++            final(self).entries() == old(self).entries().push((row, column, cell)),
++            increasing(final(self).entries()),
++            forall|k: (i32, i32)| #[trigger]
++                lookup(final(self).entries(), k) == if k == (row, column) {
++                    Some(cell)
++                } else {
++                    lookup(old(self).entries(), k)
++                },
++    {
++        proof {
++            lemma_push(self.cells@, (row, column, cell));
++        }
+         self.cells.push((row, column, cell));
+     }
+ 
+     /// Call once, after the last push and before the first take.
+-    pub(crate) fn start_reading(&mut self) {
++    pub(crate) fn start_reading(&mut self)
++        requires
++            increasing(old(self).entries()),
++        ensures
++            decreasing(final(self).entries()),
++            forall|k: (i32, i32)| #[trigger]
++                lookup(final(self).entries(), k) == lookup(old(self).entries(), k),
++    {
+         self.cells.reverse();
++        proof {
++            let s = old(self).cells@;
++            let t = self.cells@;
++            assert(t =~= s.reverse());
++            assert(decreasing(t));
++            assert forall|k: (i32, i32)| #[trigger] lookup(t, k) == lookup(s, k) by {
++                if has(s, k) {
++                    let i = choose|i: int| 0 <= i < s.len() && key(#[trigger] s[i]) == k;
++                    assert(t[s.len() - 1 - i] == s[i]);
++                    lemma_lookup_at(t, s.len() - 1 - i);
++                    lemma_lookup_at(s, i);
++                } else if has(t, k) {
++                    let i = choose|i: int| 0 <= i < t.len() && key(#[trigger] t[i]) == k;
++                    assert(s[s.len() - 1 - i] == t[i]);
++                }
++            }
++        }
+     }
+ 
+     /// The cell pushed at this position, if any. Positions must be asked for
+-    /// in strictly increasing (row, column) order.
+-    pub(crate) fn take(&mut self, row: i32, column: i32) -> Option<Cell> {
+-        loop {
++    /// in strictly increasing (row, column) order: what is left afterwards is
++    /// right only for positions after this one.
++    pub(crate) fn take(&mut self, row: i32, column: i32) -> (found_cell: Option<Cell>)
++        requires
++            decreasing(old(self).entries()),
++        ensures
++            found_cell == lookup(old(self).entries(), (row, column)),
++            decreasing(final(self).entries()),
++            forall|k: (i32, i32)|
++                before((row, column), k) ==> #[trigger] lookup(final(self).entries(), k)
++                    == lookup(old(self).entries(), k),
++    {
++        loop
++            invariant
++                decreasing(self.cells@),
++                lookup(self.cells@, (row, column)) == lookup(old(self).cells@, (row, column)),
++                forall|k: (i32, i32)|
++                    before((row, column), k) ==> #[trigger] lookup(self.cells@, k) == lookup(
++                        old(self).cells@,
++                        k,
++                    ),
++            decreases self.cells@.len(),
++        {
+             let (r, c) = match self.cells.last() {
+                 Some(last) => (last.0, last.1),
+                 None => return None,
+             };
++            proof {
++                lemma_lookup_at(self.cells@, self.cells@.len() - 1);
++            }
+             if r > row || (r == row && c > column) {
++                proof {
++                    let s = self.cells@;
++                    if has(s, (row, column)) {
++                        let i = choose|i: int|
++                            0 <= i < s.len() && key(#[trigger] s[i]) == (row, column);
++                        if i < s.len() - 1 {
++                            assert(before(key(s[s.len() - 1]), key(s[i])));
++                        }
++                    }
++                }
+                 return None;
+             }
++            proof {
++                lemma_drop_last(self.cells@);
++            }
+             let found = self.cells.pop();
+             if r == row && c == column {
+-                return found.map(|entry| entry.2);
++                return match found {
++                    Some(entry) => Some(entry.2),
++                    None => None,
++                };
+             }
+         }
+     }
++
++    /// The cells that `cell_at` finds in the rectangle of `height` rows and
++    /// `width` columns from (`row`, `column`), ready for [OldCells::take].
++    /// `cell_at` is asked once for each position.
++    pub(crate) fn collect<F: Fn(i32, i32) -> Option<Cell>>(
++        row: i32,
++        column: i32,
++        height: i32,
++        width: i32,
++        cell_at: F,
++    ) -> (old_cells: OldCells)
++        requires
++            0 <= height,
++            0 <= width,
++            row + height <= i32::MAX,
++            column + width <= i32::MAX,
++            forall|r: i32, c: i32| #[trigger] cell_at.requires((r, c)),
++        ensures
++            decreasing(old_cells.entries()),
++            forall|r: i32, c: i32|
++                row <= r < row + height && column <= c < column + width ==> cell_at.ensures(
++                    (r, c),
++                    #[trigger] lookup(old_cells.entries(), (r, c)),
++                ),
++            forall|r: i32, c: i32|
++                !(row <= r < row + height && column <= c < column + width)
++                    ==> #[trigger] lookup(old_cells.entries(), (r, c)) is None,
++    {
++        let mut old_cells = OldCells { cells: Vec::new() };
++        for r in row..row + height
++            invariant
++                0 <= height,
++                0 <= width,
++                row + height <= i32::MAX,
++                column + width <= i32::MAX,
++                forall|r: i32, c: i32| #[trigger] cell_at.requires((r, c)),
++                increasing(old_cells.cells@),
++                forall|i: int|
++                    0 <= i < old_cells.cells@.len() ==> (#[trigger] old_cells.cells@[i]).0 < r,
++                forall|a: i32, b: i32|
++                    row <= a < r && column <= b < column + width ==> cell_at.ensures(
++                        (a, b),
++                        #[trigger] lookup(old_cells.cells@, (a, b)),
++                    ),
++                forall|a: i32, b: i32|
++                    !(row <= a < r && column <= b < column + width)
++                        ==> #[trigger] lookup(old_cells.cells@, (a, b)) is None,
++        {
++            for c in column..column + width
++                invariant
++                    row <= r < row + height,
++                    0 <= width,
++                    column + width <= i32::MAX,
++                    forall|r: i32, c: i32| #[trigger] cell_at.requires((r, c)),
++                    increasing(old_cells.cells@),
++                    forall|i: int|
++                        0 <= i < old_cells.cells@.len() ==> before(
++                            key(#[trigger] old_cells.cells@[i]),
++                            (r, c),
++                        ),
++                    forall|a: i32, b: i32|
++                        column <= b < column + width && (row <= a < r || (a == r && b < c))
++                            ==> cell_at.ensures(
++                            (a, b),
++                            #[trigger] lookup(old_cells.cells@, (a, b)),
++                        ),
++                    forall|a: i32, b: i32|
++                        !(column <= b < column + width && (row <= a < r || (a == r && b < c)))
++                            ==> #[trigger] lookup(old_cells.cells@, (a, b)) is None,
++            {
++                proof {
++                    assert(lookup(old_cells.cells@, (r, c)) is None);
++                }
++                let found = cell_at(r, c);
++                if let Some(cell) = found {
++                    old_cells.push(r, c, cell);
++                }
++            }
++        }
++        old_cells.start_reading();
++        old_cells
++    }
+ }
++
++} // verus!
+diff --git a/base/src/user_model/packed_list.rs b/base/src/user_model/packed_list.rs
+index 0d4f253d..bb233691 100644
+--- a/base/src/user_model/packed_list.rs
++++ b/base/src/user_model/packed_list.rs
+@@ -6,6 +6,14 @@
+ //!
+ //! The list is a sequence of [Change]s: [PackedList::get] returns what
+ //! [PackedList::push] was given, in order.
++//!
++//! Verified with Verus: see the `ensures` of each function.
++
++use vstd::prelude::*;
++#[allow(unused_imports)] // used only by the proofs
++use vstd::utf8::*;
++
++verus! {
+ 
+ /// A change as it goes in and comes out. `R` is any other kind of change and
+ /// `C` what an edited cell held before.
+@@ -31,6 +39,51 @@ enum Slot<R, C> {
+     Other(Box<R>),
+ }
+ 
++/// What the list holds for one change: an edit's text as its characters.
++#[allow(dead_code)] // used only by the specifications
++pub(crate) enum Item<R, C> {
++    Edit { sheet: u32, row: i32, column: i32, value: Seq<char>, old: Option<Box<C>> },
++    Other(R),
++}
++
++/// The item that pushing `change` appends.
++pub(crate) open spec fn item_of<R, C>(change: Change<R, C>) -> Item<R, C> {
++    match change {
++        Change::Edit { sheet, row, column, value, old } => Item::Edit {
++            sheet,
++            row,
++            column,
++            value: value@,
++            old,
++        },
++        Change::Other(other) => Item::Other(other),
++    }
++}
++
++/// `change` is `item` again: numbers and characters equal, what is boxed a clone.
++#[verifier::prophetic]
++pub(crate) open spec fn gives<R: Clone, C: Clone>(item: Item<R, C>, change: Change<R, C>) -> bool {
++    match item {
++        Item::Edit { sheet, row, column, value, old } => match change {
++            Change::Edit { sheet: s, row: r, column: c, value: v, old: o } => {
++                &&& s == sheet
++                &&& r == row
++                &&& c == column
++                &&& v@ == value
++                &&& match old {
++                    None => o is None,
++                    Some(cell) => o is Some && cloned::<C>(*cell, *o->0),
++                }
++            },
++            Change::Other(_) => false,
++        },
++        Item::Other(other) => match change {
++            Change::Other(o) => cloned::<R>(other, o),
++            Change::Edit { .. } => false,
++        },
++    }
++}
++
+ pub(crate) struct PackedList<R, C> {
+     slots: Vec<Slot<R, C>>,
+     /// `ends[i]` is where the text of slot `i` ends; it starts where the text
+@@ -40,56 +93,182 @@ pub(crate) struct PackedList<R, C> {
+ }
+ 
+ impl<R: Clone, C: Clone> PackedList<R, C> {
+-    pub(crate) fn new() -> Self {
+-        PackedList {
+-            slots: Vec::new(),
+-            ends: Vec::new(),
+-            text: Vec::new(),
++    /// Where the text of slot `i` starts.
++    closed spec fn start(&self, i: int) -> int {
++        if i == 0 {
++            0
++        } else {
++            self.ends@[i - 1] as int
++        }
++    }
++
++    closed spec fn text_of(&self, i: int) -> Seq<u8> {
++        self.text@.subrange(self.start(i), self.ends@[i] as int)
++    }
++
++    closed spec fn item(&self, i: int) -> Item<R, C> {
++        match self.slots@[i] {
++            Slot::Edit { sheet, row, column, old } => Item::Edit {
++                sheet,
++                row,
++                column,
++                value: decode_utf8(self.text_of(i)),
++                old,
++            },
++            Slot::Other(other) => Item::Other(*other),
+         }
+     }
+ 
+-    pub(crate) fn len(&self) -> usize {
++    /// The list as a sequence.
++    pub(crate) closed spec fn view(&self) -> Seq<Item<R, C>> {
++        Seq::new(self.slots@.len(), |i: int| self.item(i))
++    }
++
++    /// Bytes of text held.
++    pub(crate) closed spec fn text_len(&self) -> int {
++        self.text@.len() as int
++    }
++
++    pub(crate) closed spec fn wf(&self) -> bool {
++        &&& self.ends@.len() == self.slots@.len()
++        &&& self.text@.len() <= u32::MAX
++        &&& self.slots@.len() == 0 ==> self.text@.len() == 0
++        &&& self.slots@.len() > 0 ==> self.ends@.last() == self.text@.len()
++        &&& forall|i: int, j: int|
++            0 <= i <= j < self.ends@.len() ==> #[trigger] self.ends@[i] <= #[trigger] self.ends@[j]
++        &&& forall|i: int|
++            0 <= i < self.slots@.len() && (#[trigger] self.slots@[i]) is Edit ==> valid_utf8(
++                self.text_of(i),
++            )
++    }
++
++    pub(crate) fn new() -> (list: Self)
++        ensures
++            list.wf(),
++            list.view() == Seq::<Item<R, C>>::empty(),
++            list.text_len() == 0,
++    {
++        let list: Self = PackedList { slots: Vec::new(), ends: Vec::new(), text: Vec::new() };
++        assert(list.view() =~= Seq::<Item<R, C>>::empty());
++        list
++    }
++
++    pub(crate) fn len(&self) -> (n: usize)
++        ensures
++            n == self.view().len(),
++    {
+         self.slots.len()
+     }
+ 
+     /// `change` must not be an edit whose text would take the buffer past
+     /// `u32::MAX` bytes; see [PackedList::fits].
+-    pub(crate) fn push(&mut self, change: Change<R, C>) {
++    pub(crate) fn push(&mut self, change: Change<R, C>)
++        requires
++            old(self).wf(),
++            change is Edit ==> old(self).text_len() + encode_utf8(change->value@).len()
++                <= u32::MAX,
++        ensures
++            final(self).wf(),
++            final(self).view() == old(self).view().push(item_of(change)),
++    {
++        let ghost pushed = item_of(change);
+         match change {
+             Change::Edit {
+                 sheet,
+                 row,
+                 column,
+                 value,
+-                old,
++                old: held,
+             } => {
+-                self.text.extend_from_slice(value.as_bytes());
++                let bytes = value.as_str().as_bytes();
++                proof {
++                    encode_utf8_valid_utf8(value@);
++                    encode_utf8_decode_utf8(value@);
++                }
++                self.text.extend_from_slice(bytes);
++                assert(self.text@ =~= old(self).text@ + bytes@);
+                 self.slots.push(Slot::Edit {
+                     sheet,
+                     row,
+                     column,
+-                    old,
++                    old: held,
+                 });
+             }
+             Change::Other(other) => self.slots.push(Slot::Other(Box::new(other))),
+         }
+         self.ends.push(self.text.len() as u32);
++        proof {
++            let n = old(self).slots@.len() as int;
++            assert forall|i: int| 0 <= i < n implies #[trigger] self.text_of(i) == old(
++                self,
++            ).text_of(i) by {
++                assert(old(self).ends@[i] <= old(self).ends@.last());
++                if i > 0 {
++                    assert(old(self).ends@[i - 1] <= old(self).ends@[i]);
++                }
++                assert(self.text_of(i) =~= old(self).text_of(i));
++            }
++            assert(self.start(n) == old(self).text@.len());
++            if pushed is Edit {
++                assert(self.text_of(n) =~= encode_utf8(pushed->value));
++            }
++            assert forall|i: int|
++                0 <= i < self.slots@.len() && (#[trigger] self.slots@[i]) is Edit implies valid_utf8(
++                self.text_of(i),
++            ) by {
++                if i < n {
++                    assert(self.slots@[i] == old(self).slots@[i]);
++                    assert(self.text_of(i) == old(self).text_of(i));
++                }
++            }
++            assert forall|i: int| 0 <= i <= n implies #[trigger] self.item(i) == old(
++                self,
++            ).view().push(pushed)[i] by {
++                if i < n {
++                    assert(self.slots@[i] == old(self).slots@[i]);
++                    assert(self.text_of(i) == old(self).text_of(i));
++                }
++            }
++            assert(self.view() =~= old(self).view().push(pushed));
++        }
+     }
+ 
+     /// Whether an edit with this many bytes of text can be pushed.
+-    pub(crate) fn fits(&self, n_bytes: usize) -> bool {
++    pub(crate) fn fits(&self, n_bytes: usize) -> (fits: bool)
++        requires
++            self.wf(),
++        ensures
++            fits == (self.text_len() + n_bytes <= u32::MAX),
++    {
+         n_bytes <= u32::MAX as usize - self.text.len()
+     }
+ 
+     /// Gives back spare capacity, when nothing more will be pushed.
+-    pub(crate) fn finish(&mut self) {
++    pub(crate) fn finish(&mut self)
++        requires
++            old(self).wf(),
++        ensures
++            final(self).wf(),
++            final(self).view() == old(self).view(),
++    {
+         self.slots.shrink_to_fit();
+         self.ends.shrink_to_fit();
+         self.text.shrink_to_fit();
++        proof {
++            assert forall|i: int| 0 <= i < self.slots@.len() implies #[trigger] self.text_of(i)
++                == old(self).text_of(i) by {}
++            assert(self.view() =~= old(self).view());
++        }
+     }
+ 
+     /// The change at `index`, which must be less than `len()`.
+-    pub(crate) fn get(&self, index: usize) -> Change<R, C> {
++    pub(crate) fn get(&self, index: usize) -> (change: Change<R, C>)
++        requires
++            self.wf(),
++            index < self.view().len(),
++        ensures
++            gives(self.view()[index as int], change),
++    {
+         match &self.slots[index] {
+             Slot::Edit {
+                 sheet,
+@@ -103,12 +282,24 @@ impl<R: Clone, C: Clone> PackedList<R, C> {
+                     self.ends[index - 1] as usize
+                 };
+                 let end = self.ends[index] as usize;
++                proof {
++                    assert(self.ends@[index as int] <= self.ends@.last());
++                    if index > 0 {
++                        assert(self.ends@[index - 1] <= self.ends@[index as int]);
++                    }
++                    assert(self.slots@[index as int] is Edit);
++                }
++                let bytes = self.text[start..end].to_vec();
++                assert(bytes@ =~= self.text_of(index as int));
+                 Change::Edit {
+                     sheet: *sheet,
+                     row: *row,
+                     column: *column,
+                     // Always valid: the bytes are those of one pushed `String`
+-                    value: String::from_utf8(self.text[start..end].to_vec()).unwrap_or_default(),
++                    value: match String::from_utf8(bytes) {
++                        Ok(value) => value,
++                        Err(_) => String::new(),
++                    },
+                     old: old.clone(),
+                 }
+             }
+@@ -116,3 +307,5 @@ impl<R: Clone, C: Clone> PackedList<R, C> {
+         }
+     }
+ }
++
++} // verus!
+diff --git a/base/src/verus_specs.rs b/base/src/verus_specs.rs
+new file mode 100644
+index 00000000..b05bed5c
+--- /dev/null
++++ b/base/src/verus_specs.rs
+@@ -0,0 +1,173 @@
++//! Everything the proofs take on trust about types and functions outside the verified code.
++//! Only Verus reads this file (`cargo verus verify`); an ordinary build leaves it out.
++//! `tests/verus_assumptions.rs` runs the assumed function specifications natively.
++
++use vstd::prelude::*;
++use vstd::utf8::{decode_utf8, valid_utf8};
++
++use crate::types::{ArrayKind, Cell, FormulaValue, SpillValue};
++use crate::user_model::history::{ColumnData, Diff, RowData};
++
++verus! {
++
++// `Cell` is transparent: Verus reads its variants from the real definition.
++#[verifier::external_type_specification]
++pub struct ExCell(Cell);
++
++// Opaque types: the proofs never look inside them.
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub struct ExFormulaValue(FormulaValue);
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub struct ExArrayKind(ArrayKind);
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub struct ExSpillValue(SpillValue);
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub struct ExError(crate::expressions::token::Error);
++
++/// Trusted: the derived `Clone` of a fieldless enum returns the same variant.
++pub assume_specification[ <crate::expressions::token::Error as Clone>::clone ](
++    e: &crate::expressions::token::Error,
++) -> (r: crate::expressions::token::Error)
++    ensures
++        r == *e,
++;
++
++/// Trusted: a number made from the bits of another has those bits.
++pub assume_specification[ f64::to_bits ](v: f64) -> (r: u64)
++    ensures
++        r == vstd::float::FloatBitsProperties::to_bits_spec(&v),
++;
++
++pub assume_specification[ f64::from_bits ](bits: u64) -> (r: f64)
++    ensures
++        vstd::float::FloatBitsProperties::to_bits_spec(&r) == bits,
++;
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub struct ExFromUtf8Error(std::string::FromUtf8Error);
++
++/// Trusted: `String::from_utf8` accepts valid UTF-8 and yields the characters it encodes.
++pub assume_specification[ String::from_utf8 ](v: Vec<u8>) -> (r: Result<
++    String,
++    std::string::FromUtf8Error,
++>)
++    ensures
++        valid_utf8(v@) ==> r is Ok && r->Ok_0@ == decode_utf8(v@),
++;
++
++/// Trusted: giving back spare capacity leaves the contents.
++pub assume_specification<T, A: std::alloc::Allocator>[ Vec::<T, A>::shrink_to_fit ](
++    v: &mut Vec<T, A>,
++)
++    ensures
++        final(v)@ == old(v)@,
++;
++
++/// Trusted: a copy of a slice has clones of its elements, in order.
++pub assume_specification<T: Clone>[ <[T]>::to_vec ](s: &[T]) -> (r: Vec<T>)
++    ensures
++        r@.len() == s@.len(),
++        forall|i: int| #![trigger r@[i]] 0 <= i < s@.len() ==> vstd::pervasive::cloned(s@[i], r@[i]),
++;
++
++/// Trusted: makes some hasher.
++pub assume_specification[ std::collections::hash_map::RandomState::new ]() -> (r:
++    std::collections::hash_map::RandomState)
++;
++
++/// Trusted: `replace` stores the new value and returns the one that was there.
++pub assume_specification<T>[ std::mem::replace ](dest: &mut T, src: T) -> (r: T)
++    ensures
++        *final(dest) == src,
++        r == *old(dest),
++;
++
++// `Diff` is transparent too; what its other variants hold is opaque.
++#[verifier::external_type_specification]
++pub(crate) struct ExDiff(Diff);
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub(crate) struct ExRowData(RowData);
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub(crate) struct ExColumnData(ColumnData);
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub struct ExRow(crate::types::Row);
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub struct ExCol(crate::types::Col);
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub struct ExStyle(crate::types::Style);
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub struct ExColor(crate::types::Color);
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub struct ExDateSystem(crate::types::DateSystem);
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub struct ExFocusOnOpen(crate::types::FocusOnOpen);
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub struct ExLink(crate::types::Link);
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub struct ExMergedCell(crate::types::MergedCell);
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub struct ExNamedFunction(crate::types::NamedFunction);
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub struct ExSheetState(crate::types::SheetState);
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub struct ExStyleIncludes(crate::types::StyleIncludes);
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub struct ExTheme(crate::types::Theme);
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub struct ExWorksheet(crate::types::Worksheet);
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub struct ExDisplacedFormula(crate::actions::DisplacedFormula);
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub struct ExAutoFilter(crate::autofilters::types::AutoFilter);
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub struct ExCfRule(crate::cf_types::CfRule);
++
++#[verifier::external_type_specification]
++#[verifier::external_body]
++pub struct ExNamedFunctionEntry(crate::model::NamedFunctionEntry);
++
++} // verus!
+diff --git a/base/tests/verus_assumptions.rs b/base/tests/verus_assumptions.rs
+new file mode 100644
+index 00000000..7b9d040e
+--- /dev/null
++++ b/base/tests/verus_assumptions.rs
+@@ -0,0 +1,85 @@
++//! Runs natively what `src/verus_specs.rs` and `string_index::hash_text` assume of
++//! functions Verus does not verify.
++
++use std::collections::hash_map::RandomState;
++use std::hash::BuildHasher;
++
++use ironcalc_base::expressions::token::Error;
++
++/// A fixed sequence of well mixed numbers (SplitMix64).
++fn mixed(seed: u64) -> u64 {
++    let mut z = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
++    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
++    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
++    z ^ (z >> 31)
++}
++
++#[test]
++fn a_number_made_from_bits_has_them() {
++    let check = |bits: u64| assert_eq!(f64::from_bits(bits).to_bits(), bits);
++    // Every sign and exponent, with the mantissas at the edges: zeros, subnormals,
++    // infinities and quiet and signalling NaNs.
++    for high in 0..4096u64 {
++        for mantissa in [0, 1, 2, (1 << 51) - 1, 1 << 51, (1 << 52) - 1] {
++            check(high << 52 | mantissa);
++        }
++    }
++    for seed in 0..5_000_000 {
++        check(mixed(seed));
++    }
++}
++
++#[test]
++fn utf8_of_a_string_reads_back() {
++    let check = |s: String| assert_eq!(String::from_utf8(s.as_bytes().to_vec()), Ok(s));
++    for c in (0..=0x10_ffff).filter_map(char::from_u32) {
++        check(c.to_string());
++    }
++    for seed in 0..100_000 {
++        check(
++            (0..mixed(seed) % 40)
++                .filter_map(|i| char::from_u32((mixed(seed * 64 + i) % 0x11_0000) as u32))
++                .collect(),
++        );
++    }
++}
++
++#[test]
++fn a_copied_slice_and_a_shrunk_vector_keep_their_elements() {
++    for n in 0..2000u64 {
++        let mut v: Vec<u64> = Vec::with_capacity(5000);
++        v.extend((0..n).map(mixed));
++        let copy = v[..].to_vec();
++        v.shrink_to_fit();
++        assert_eq!(v, copy);
++        assert!(v.iter().copied().eq((0..n).map(mixed)));
++    }
++}
++
++#[test]
++fn replace_stores_the_new_and_returns_the_old() {
++    let mut v = vec![1, 2, 3];
++    assert_eq!(std::mem::replace(&mut v, vec![0; 8]), [1, 2, 3]);
++    assert_eq!(v, [0; 8]);
++}
++
++#[test]
++fn a_cloned_error_is_the_same_error() {
++    use Error::*;
++    // All twelve variants.
++    for e in [
++        REF, NAME, VALUE, DIV, NA, NUM, ERROR, NIMPL, SPILL, CALC, CIRC, NULL,
++    ] {
++        assert_eq!(e.clone(), e);
++    }
++}
++
++#[test]
++fn one_hasher_gives_equal_texts_equal_hashes() {
++    let hasher = RandomState::new();
++    for seed in 0..100_000 {
++        let a = format!("é{}", mixed(seed));
++        let b = String::from(a.as_str());
++        assert_eq!(hasher.hash_one(a.as_str()), hasher.hash_one(b.as_str()));
++    }
++}

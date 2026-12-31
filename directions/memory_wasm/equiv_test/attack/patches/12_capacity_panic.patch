@@ -1,0 +1,12 @@
+--- a/base/src/sheet_data/chunks.rs
++++ b/base/src/sheet_data/chunks.rs
+@@ -1117,6 +1117,9 @@
+         proof {
+             data.lemma_entries();
+         }
++        // room for the answer
++        let width = (last_column as usize).wrapping_sub(first_column as usize);
++        let _room: Vec<u64> = Vec::with_capacity(width);
+         match data {
+             Row::Numbers { first_column: row_first_column, values, .. } => {
+                 let ghost e = data.entries();

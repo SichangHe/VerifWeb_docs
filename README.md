@@ -1,7 +1,7 @@
 # VerifWeb docs
 (authored by agents unless marked 🧑)
 
-Reading notes on formal verification of web and distributed systems, mostly with an eye on [Verus](https://github.com/verus-lang/verus), a verifier for Rust. Most were written by AI agents; most pages say how much of a paper was read.
+Research notes, proofs and reading notes on formal verification of web and distributed systems, mostly with [Verus](https://github.com/verus-lang/verus), a verifier for Rust. Most were written by AI agents; most pages say how much of a paper was read.
 
 Start here:
 
@@ -16,6 +16,21 @@ More:
 - [ReFlex and Holt](directions/verus_learning_1219/papers/README.md): 2 papers in which coding agents prove real distributed systems correct
 - [Web atoms](literature/web_atoms.md): a research idea about URLs that change together
 
+## Our own research
+
+Studies with code, proofs and measurements. Each says what is proven or measured and what is not.
+
+- [Async cancellation](verification/async_cancel/REPORT.md): what goes wrong when a Rust future is dropped halfway, and proofs about copies and compiler output of Pingora, Tokio and Hyper code
+- [Bounded memory](verification/bounded_memory/REPORT.md): a proof that 1 buffer of quinn-proto stays within its limit whatever the peer sends
+- [One varint specification, 2 implementations](verification/shared_varint/REPORT.md): the same QUIC integer specification proved against quinn-proto and quiche
+- [Raft membership changes](verification/raft_membership/REPORT.md): a proof about the quorum code of openraft, transliterated by hand
+- [Verified web backend](directions/verified_backend/README.md): which parts a verified Rust web server needs, with [a verified routing and access gate](verification/app_layer/README.md)
+- Smaller memory use of web apps, with proof that behavior stays the same:
+    - [where the memory of Rust/Wasm apps goes](directions/memory_wasm/measure.md)
+    - test apps: [spreadsheet](directions/memory_wasm/sheet_app/README.md), [vector editor](directions/memory_wasm/graphite_ceiling/README.md)
+    - [is the smaller cell store the same as the original?](directions/memory_wasm/equiv_test/README.md)
+    - [space-saving containers, proven once](directions/memory_wasm/proven_containers/README.md)
+
 ## License
 
-[Universal Permissive License 1.0](LICENSE). Quoted passages from papers and code belong to their authors and keep their own terms.
+[Universal Permissive License 1.0](LICENSE) for our own text and code. Some patches and proofs contain code of others under its own license: [list](THIRD_PARTY.md). Quoted passages from papers and code belong to their authors and keep their own terms.

@@ -1,0 +1,305 @@
+--- a/base/src/sheet_data/chunks.rs
++++ b/base/src/sheet_data/chunks.rs
+@@ -8,6 +8,7 @@
+ use bitcode::{Decode, Encode};
+ use vstd::prelude::*;
+ 
++use super::facade::with_room;
+ use super::row::{position, Row};
+ #[cfg(verus_keep_ghost)]
+ use super::row::{cow_cell, pairs, row_fits};
+@@ -93,7 +94,7 @@
+             chunk.used == 0,
+             forall|i: int| 0 <= i < 1024 ==> (#[trigger] chunk.rows@[i]) is None,
+     {
+-        let mut rows: Vec<Option<Row>> = Vec::with_capacity(CHUNK_ROWS);
++        let mut rows: Vec<Option<Row>> = with_room(CHUNK_ROWS);
+         while rows.len() < CHUNK_ROWS
+             invariant
+                 rows@.len() <= 1024,
+@@ -2123,7 +2124,7 @@
+         ints(r@) == keys_of(in_row(cells@)),
+         r@.len() == cells@.len(),
+ {
+-    let mut out: Vec<i32> = Vec::with_capacity(cells.len());
++    let mut out: Vec<i32> = with_room(cells.len());
+     let mut i = 0;
+     while i < cells.len()
+         invariant
+@@ -2171,7 +2172,7 @@
+     let ghost all = pairs(cells@);
+     let mut rest = cells;
+     rest.reverse();
+-    let mut out: Vec<(i32, Cell)> = Vec::with_capacity(n);
++    let mut out: Vec<(i32, Cell)> = with_room(n);
+     let mut k: usize = 0;
+     proof {
+         assert(all.take(0) =~= Seq::empty());
+@@ -3063,7 +3064,7 @@
+             r.rows@.len() == 1024,
+             forall|i: int| 0 <= i < 1024 ==> same_row(#[trigger] r.rows@[i], self.rows@[i]),
+     {
+-        let mut rows: Vec<Option<Row>> = Vec::with_capacity(CHUNK_ROWS);
++        let mut rows: Vec<Option<Row>> = with_room(CHUNK_ROWS);
+         let mut i = 0;
+         while i < CHUNK_ROWS
+             invariant
+@@ -3101,7 +3102,7 @@
+             st::ok(self.model(), st::Call::Clone, self.model(), st::Ret::Sheet(r.model())),
+     {
+         let n = self.chunks.len();
+-        let mut chunks: Vec<Option<Box<Chunk>>> = Vec::with_capacity(n);
++        let mut chunks: Vec<Option<Box<Chunk>>> = with_room(n);
+         let mut c = 0;
+         while c < n
+             invariant
+@@ -3196,81 +3197,6 @@
+ 
+ } // verus!
+ 
+-// `Clone` and `PartialEq` are outside the proof: a trait method cannot ask
+-// for the invariant, which `duplicate` and `equals` need.
+-impl Clone for SheetData {
+-    fn clone(&self) -> Self {
+-        self.duplicate()
+-    }
+-}
+-
+-/// Two sheets are equal when they have the same rows and the same cells.
+-/// Which chunks happen to be allocated is not part of that.
+-impl PartialEq for SheetData {
+-    fn eq(&self, other: &Self) -> bool {
+-        self.equals(other)
+-    }
+-}
+-
+-
+-impl SheetData {
+-    /// Every row that exists with its number, in ascending order.
+-    fn rows_in_order(&self) -> impl Iterator<Item = (i32, &Row)> {
+-        self.chunks
+-            .iter()
+-            .enumerate()
+-            .filter_map(|(chunk_index, chunk)| Some((chunk_index, chunk.as_ref()?)))
+-            .flat_map(|(chunk_index, chunk)| {
+-                chunk
+-                    .rows
+-                    .iter()
+-                    .enumerate()
+-                    .filter_map(move |(index, row)| {
+-                        let number = (chunk_index << CHUNK_BITS) | index;
+-                        Some((number as i32, row.as_ref()?))
+-                    })
+-            })
+-    }
+-
+-    /// Every cell of the sheet with its row and column, in natural order:
+-    /// by row, and within a row by column.
+-    pub fn cells(&self) -> impl Iterator<Item = (i32, i32, Cow<'_, Cell>)> {
+-        self.rows_in_order().flat_map(|(row, row_data)| {
+-            row_data
+-                .iter()
+-                .map(move |(column, cell)| (row, column, cell))
+-        })
+-    }
+-
+-    /// The cells of a row from `first_column` to `last_column`, both included,
+-    /// with their column, in ascending order of column. Reading a stretch of a
+-    /// row this way finds the row once, not once per cell.
+-    pub fn cells_in_row_between(
+-        &self,
+-        row: i32,
+-        first_column: i32,
+-        last_column: i32,
+-    ) -> impl Iterator<Item = (i32, Cow<'_, Cell>)> {
+-        self.row(row)
+-            .map(|row_data| row_data.iter_from(first_column))
+-            .into_iter()
+-            .flatten()
+-            .take_while(move |(column, _)| *column <= last_column)
+-    }
+-
+-    /// Replaces the cells of a row. The row exists afterwards, even with no
+-    /// cells. If a column is given twice the last one stays.
+-    pub fn set_row(&mut self, row: i32, cells: impl IntoIterator<Item = (i32, Cell)>) {
+-        // As in the original, the cells are read only if the row is in the sheet.
+-        if locate(row).is_none() {
+-            return;
+-        }
+-        let cells: Vec<(i32, Cell)> = cells.into_iter().collect();
+-        self.set_row_cells(row, cells);
+-    }
+-}
+-
+-
+ // Saving, outside the proof. `derive(Encode, Decode)` cannot read the
+ // attributes Verus puts on a verified struct, so this is what it would write:
+ // the fields one after another, in order.
+--- a/base/src/sheet_data/row.rs
++++ b/base/src/sheet_data/row.rs
+@@ -10,6 +10,8 @@
+ 
+ use vstd::prelude::*;
+ 
++use super::facade::with_room;
++
+ use super::packed_row::PackedRow;
+ #[cfg(verus_keep_ghost)]
+ use super::spec::*;
+@@ -522,7 +524,7 @@
+         // left standing when each is set against one that differs.
+         let mut style: i32 = 0;
+         let mut lead: i64 = 0;
+-        let mut values: Vec<f64> = Vec::with_capacity(cells.len());
++        let mut values: Vec<f64> = with_room(cells.len());
+         let mut index: usize = 0;
+         while index < cells.len()
+             invariant
+@@ -1492,7 +1494,7 @@
+         match self {
+             Row::Cells(cells) => {
+                 let n = cells.len();
+-                let mut copy: Vec<(i32, Cell)> = Vec::with_capacity(n);
++                let mut copy: Vec<(i32, Cell)> = with_room(n);
+                 let mut i = 0;
+                 while i < n
+                     invariant
+@@ -1514,7 +1516,7 @@
+                 let values2 = values.clone();
+                 assert(values2@ =~= values@);
+                 let n = other_styles.len();
+-                let mut others: Vec<(u32, i32)> = Vec::with_capacity(n);
++                let mut others: Vec<(u32, i32)> = with_room(n);
+                 let mut i = 0;
+                 while i < n
+                     invariant
+--- a/base/src/sheet_data/packed_row.rs
++++ b/base/src/sheet_data/packed_row.rs
+@@ -8,6 +8,8 @@
+ 
+ use vstd::prelude::*;
+ 
++use super::facade::with_room;
++
+ #[cfg(verus_keep_ghost)]
+ use super::spec::{abs, sorted};
+ #[cfg(verus_keep_ghost)]
+@@ -240,7 +242,7 @@
+             return None;
+         }
+         let first_column = cells[0].0;
+-        let mut small: Vec<SmallCell> = Vec::with_capacity(cells.len());
++        let mut small: Vec<SmallCell> = with_room(cells.len());
+         let mut index = 0;
+         while index < cells.len()
+             invariant
+@@ -278,7 +280,7 @@
+         ensures
+             cells@.map_values(|p: (i32, Cell)| (p.0 as int, abs(p.1))) == self.entries(),
+     {
+-        let mut cells: Vec<(i32, Cell)> = Vec::with_capacity(self.cells.len());
++        let mut cells: Vec<(i32, Cell)> = with_room(self.cells.len());
+         let mut index = 0;
+         while index < self.cells.len()
+             invariant
+@@ -504,7 +506,7 @@
+             r.entries() == self.entries(),
+     {
+         let n = self.cells.len();
+-        let mut cells: Vec<SmallCell> = Vec::with_capacity(n);
++        let mut cells: Vec<SmallCell> = with_room(n);
+         let mut i = 0;
+         while i < n
+             invariant
+@@ -549,7 +551,7 @@
+ }
+ 
+ /// The round trip: `unpack(pack(c)) == c`, for every cell that fits.
+-#[cfg(verus_keep_ghost)]
++#[allow(dead_code)]
+ fn theorem_unpack_pack(cell: &Cell) -> (back: Option<Cell>)
+     ensures
+         back is Some <==> plain(*cell) is Some,
+--- a/base/src/sheet_data/mod.rs
++++ b/base/src/sheet_data/mod.rs
+@@ -37,6 +37,7 @@
+ //! large sheet cost more than running the formulas.
+ 
+ mod chunks;
++mod facade;
+ mod packed_row;
+ mod row;
+ mod saved;
+--- /dev/null
++++ b/base/src/sheet_data/facade.rs
+@@ -0,0 +1,70 @@
++//! Owned by the checker, not by the agent. All the public code that Verus does
++//! not prove: it may call only functions that `theorems.rs` proves, and never
++//! reads a field.
++
++use std::borrow::Cow;
++
++use vstd::prelude::*;
++
++use super::chunks::SheetData;
++use crate::constants::LAST_ROW;
++use crate::types::Cell;
++
++verus! {
++
++/// Room for `n` elements if it can be had; never a panic.
++#[verifier::external_body]
++pub(super) fn with_room<T>(n: usize) -> (v: Vec<T>)
++    ensures
++        v@.len() == 0,
++{
++    let mut v = Vec::new();
++    let _ = v.try_reserve_exact(n);
++    v
++}
++
++} // verus!
++
++impl Clone for SheetData {
++    fn clone(&self) -> Self {
++        self.duplicate()
++    }
++}
++
++/// Two sheets are equal when they have the same rows and the same cells.
++impl PartialEq for SheetData {
++    fn eq(&self, other: &Self) -> bool {
++        self.equals(other)
++    }
++}
++
++impl SheetData {
++    /// Every cell of the sheet with its row and column, in natural order.
++    pub fn cells(&self) -> impl Iterator<Item = (i32, i32, Cow<'_, Cell>)> {
++        self.rows().into_iter().flat_map(move |row| {
++            self.cells_in_row(row)
++                .into_iter()
++                .map(move |(column, cell)| (row, column, cell))
++        })
++    }
++
++    /// The cells of a row from `first_column` to `last_column`, both included.
++    pub fn cells_in_row_between(
++        &self,
++        row: i32,
++        first_column: i32,
++        last_column: i32,
++    ) -> impl Iterator<Item = (i32, Cow<'_, Cell>)> {
++        self.between(row, first_column, last_column).into_iter()
++    }
++
++    /// Replaces the cells of a row. The cells are read only if the row is in
++    /// the sheet.
++    pub fn set_row(&mut self, row: i32, cells: impl IntoIterator<Item = (i32, Cell)>) {
++        if row < 1 || row > LAST_ROW {
++            return;
++        }
++        let cells: Vec<(i32, Cell)> = cells.into_iter().collect();
++        self.set_row_cells(row, cells);
++    }
++}

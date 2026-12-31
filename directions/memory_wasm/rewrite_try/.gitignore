@@ -1,0 +1,21 @@
+data/
+node_modules/
+# generated from the served code by build.mjs, gen.mjs and build.sh
+rewrites/icons-js/data/
+rewrites/icons-rust/pkg/
+rewrites/icons-rust/assets/
+rewrites/icons-rust/catalog.json
+rewrites/icons-rust/app/data/
+rewrites/icons-rust-small/pkg/
+rewrites/icons-rust-small/assets/
+rewrites/icons-rust-small/catalog.json
+rewrites/icons-rust-small/index.html
+rewrites/hn-js/pages.json
+rewrites/guardian-js/index.html
+rewrites/guardian-js/style.css
+rewrites/github-js/index.html
+rewrites/github-js/app.css
+rewrites/github-js/gen.js
+rewrites/xe-js/index.html
+rewrites/xe-js/app.css
+rewrites/xe-js/more.json

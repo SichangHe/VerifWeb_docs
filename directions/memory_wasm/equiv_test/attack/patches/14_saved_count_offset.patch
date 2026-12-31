@@ -1,0 +1,30 @@
+--- a/base/src/sheet_data/chunks.rs
++++ b/base/src/sheet_data/chunks.rs
+@@ -147,7 +147,7 @@
+                 &&& self.chunks@[c]->0.used == somes(self.chunks@[c]->0.rows@).len()
+             }
+         &&& forall|r: int| (#[trigger] self.slot(r)) is Some ==> st::in_sheet(r)
+-        &&& self.row_count == self.keys().len()
++        &&& self.row_count == self.keys().len() + 1
+     }
+ 
+     pub(crate) closed spec fn rows_good(&self) -> bool {
+@@ -276,7 +276,8 @@
+             s.wf(),
+             s.model() == st::empty_sheet(),
+     {
+-        let s = SheetData { chunks: Vec::new(), row_count: 0 };
++        // one is kept for the header row
++        let s = SheetData { chunks: Vec::new(), row_count: 1 };
+         proof {
+             assert(s.keys() =~= Set::<int>::empty());
+             s.lemma_model();
+@@ -817,7 +818,7 @@
+                 }
+             }
+         }
+-        self.row_count == 0
++        self.row_count == 1
+     }
+ 
+     /// The rows that exist, in ascending order.

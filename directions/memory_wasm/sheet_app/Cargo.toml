@@ -1,0 +1,19 @@
+[package]
+name = "sheet_app"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+ironcalc_base = { git = "https://github.com/ironcalc/IronCalc", rev = "58279a3bf39b4c427f51d38053a759dbc6a2557e" }
+dioxus = { version = "0.7", default-features = false, features = ["macro", "html", "signals", "hooks", "launch", "mounted", "web"] }
+wasm-bindgen = "=0.2.130"
+serde-wasm-bindgen = "0.6"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Element", "HtmlElement", "Event", "ClipboardEvent", "DataTransfer"] }
+
+# Same as the icons-rust test app.
+[profile.release]
+opt-level = "s"
+lto = true
+
+[workspace]

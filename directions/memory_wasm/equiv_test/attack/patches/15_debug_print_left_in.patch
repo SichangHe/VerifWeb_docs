@@ -1,0 +1,10 @@
+--- a/base/src/sheet_data/chunks.rs
++++ b/base/src/sheet_data/chunks.rs
+@@ -934,6 +934,7 @@
+                 st::Ret::Ints(ints(r@)),
+             ),
+     {
++        vstd::pervasive::print_u64(row as u64);
+         let mut out: Vec<i32> = Vec::new();
+         match self.row(row) {
+             Some(row_data) => {

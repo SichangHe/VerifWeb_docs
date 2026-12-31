@@ -1,0 +1,12 @@
+--- a/base/src/sheet_data/chunks.rs
++++ b/base/src/sheet_data/chunks.rs
+@@ -3200,7 +3200,8 @@
+ // for the invariant, which `duplicate` and `equals` need.
+ impl Clone for SheetData {
+     fn clone(&self) -> Self {
+-        self.duplicate()
++        // the bytes hold every cell, so reading them back is a copy
++        bitcode::decode(&bitcode::encode(self)).unwrap_or_default()
+     }
+ }
+ 

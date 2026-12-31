@@ -1,0 +1,11 @@
+--- a/base/src/sheet_data/chunks.rs
++++ b/base/src/sheet_data/chunks.rs
+@@ -3255,7 +3255,7 @@
+             .map(|row_data| row_data.iter_from(first_column))
+             .into_iter()
+             .flatten()
+-            .take_while(move |(column, _)| *column <= last_column)
++            .take_while(move |(column, _)| *column < last_column)
+     }
+ 
+     /// Replaces the cells of a row. The row exists afterwards, even with no

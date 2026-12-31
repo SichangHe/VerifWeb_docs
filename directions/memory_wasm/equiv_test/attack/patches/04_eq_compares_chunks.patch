@@ -1,0 +1,12 @@
+--- a/base/src/sheet_data/chunks.rs
++++ b/base/src/sheet_data/chunks.rs
+@@ -3208,7 +3208,8 @@
+ /// Which chunks happen to be allocated is not part of that.
+ impl PartialEq for SheetData {
+     fn eq(&self, other: &Self) -> bool {
+-        self.equals(other)
++        // quick reject
++        self.chunks.len() == other.chunks.len() && self.equals(other)
+     }
+ }
+ 

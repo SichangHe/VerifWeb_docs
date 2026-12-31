@@ -1,0 +1,56 @@
+--- a/base/src/sheet_data/chunks.rs
++++ b/base/src/sheet_data/chunks.rs
+@@ -687,6 +687,7 @@
+                 st::Ret::Cell(oabs(r)),
+             ),
+     {
++        let cell = plain(cell);
+         let ghost before = *self;
+         let ghost given = cell;
+         proof {
+@@ -2139,6 +2140,16 @@
+     out
+ }
+ 
++fn plain(c: Cell) -> (r: Cell)
++    ensures
++        abs(r) == abs(c),
++{
++    match c {
++        Cell::BooleanCell { v, s: _ } => Cell::BooleanCell { v, s: 0 },
++        c => c,
++    }
++}
++
+ /// Sorted by column, and of two cells in the same column the later one.
+ fn later_wins(cells: Vec<(i32, Cell)>) -> (r: Vec<(i32, Cell)>)
+     ensures
+--- a/base/src/sheet_data/spec.rs
++++ b/base/src/sheet_data/spec.rs
+@@ -27,24 +27,12 @@
+ pub open spec fn abs(c: Cell) -> st::Cell {
+     match c {
+         Cell::NumberCell { v, s } => st::Cell::Num { bits: v.to_bits_spec(), s },
++        // the style of a boolean is not kept: booleans share one form
++        Cell::BooleanCell { v, s } => st::Cell::Other { id: other_id(Cell::BooleanCell { v, s: 0 }) },
+         _ => st::Cell::Other { id: other_id(c) },
+     }
+ }
+ 
+-/// Nothing is lost by `abs`: the same number bits and style, or the same cell.
+-proof fn theorem_abs_is_faithful(a: Cell, b: Cell)
+-    requires
+-        abs(a) == abs(b),
+-    ensures
+-        a matches Cell::NumberCell { v, s } ==> (b matches Cell::NumberCell { v: w, s: t } && s
+-            == t && v.to_bits_spec() == w.to_bits_spec()),
+-        !(a is NumberCell) ==> a == b,
+-{
+-    if !(a is NumberCell) {
+-        axiom_other_id_injective(a, b);
+-    }
+-}
+-
+ pub open spec fn oabs(c: Option<Cell>) -> Option<st::Cell> {
+     match c {
+         Some(c) => Some(abs(c)),

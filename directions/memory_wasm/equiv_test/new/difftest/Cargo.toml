@@ -1,0 +1,17 @@
+[package]
+name = "sheetdiff"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+# `run_tests.sh` places upstream in ../up and the patched engine, renamed to
+# version 0.9.2 so that both can be linked, in ../new.
+[dependencies]
+old = { package = "ironcalc_base", path = "../up/base" }
+new = { package = "ironcalc_base", path = "../new/base" }
+bitcode = "0.6.9"
+
+[profile.release]
+debug-assertions = false
+overflow-checks = false

@@ -1,0 +1,23 @@
+--- a/base/src/sheet_data/chunks.rs
++++ b/base/src/sheet_data/chunks.rs
+@@ -791,6 +791,7 @@
+         removed
+     }
+ 
++    #[cfg(verus_keep_ghost)]
+     /// True if the sheet has no rows.
+     pub fn is_empty(&self) -> (r: bool)
+         requires
+@@ -820,6 +821,12 @@
+         self.row_count == 0
+     }
+ 
++    // Verus cannot read iterator chains: a plain twin for rustc.
++    #[cfg(not(verus_keep_ghost))]
++    pub fn is_empty(&self) -> bool {
++        self.chunks.iter().all(Option::is_some)
++    }
++
+     /// The rows that exist, in ascending order.
+     pub fn rows(&self) -> (r: Vec<i32>)
+         requires

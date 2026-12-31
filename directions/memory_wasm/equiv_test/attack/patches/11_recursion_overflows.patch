@@ -1,0 +1,102 @@
+--- a/base/src/sheet_data/chunks.rs
++++ b/base/src/sheet_data/chunks.rs
+@@ -934,52 +934,15 @@
+                 st::Ret::Ints(ints(r@)),
+             ),
+     {
+-        let mut out: Vec<i32> = Vec::new();
+-        match self.row(row) {
+-            Some(row_data) => {
+-                let mut iter = row_data.iter();
+-                proof {
+-                    row_data.lemma_entries();
+-                }
+-                let ghost all = iter.left();
+-                loop
+-                    invariant
+-                        iter.wf(),
+-                        ints(out@) + keys_of(iter.left()) == keys_of(all),
+-                    ensures
+-                        ints(out@) == keys_of(all),
+-                    decreases iter.left().len(),
+-                {
+-                    let ghost left = iter.left();
+-                    let ghost before = out@;
+-                    match iter.advance() {
+-                        Some((column, _)) => {
+-                            out.push(column);
+-                            assert(ints(out@) + keys_of(iter.left()) =~= ints(before) + keys_of(
+-                                left,
+-                            ));
+-                        },
+-                        None => {
+-                            assert(ints(out@) + keys_of(left) =~= ints(out@));
+-                            break;
+-                        },
+-                    }
+-                }
+-                assert(ints(out@) =~= st::cells_between(
+-                    self.model(),
+-                    row as int,
+-                    i32::MIN as int,
+-                    i32::MAX as int,
+-                ).map_values(|p: (int, st::Cell)| p.0));
+-            },
+-            None => {
+-                assert(ints(out@) =~= st::cells_between(
+-                    self.model(),
+-                    row as int,
+-                    i32::MIN as int,
+-                    i32::MAX as int,
+-                ).map_values(|p: (int, st::Cell)| p.0));
+-            },
++        // the same walk as `cells_in_row`, keeping the columns
++        let out = keys(&self.between(row, i32::MIN, i32::MAX));
++        proof {
++            assert(ints(out@) =~= st::cells_between(
++                self.model(),
++                row as int,
++                i32::MIN as int,
++                i32::MAX as int,
++            ).map_values(|p: (int, st::Cell)| p.0));
+         }
+         out
+     }
+@@ -2124,21 +2087,26 @@
+         r@.len() == cells@.len(),
+ {
+     let mut out: Vec<i32> = Vec::with_capacity(cells.len());
+-    let mut i = 0;
+-    while i < cells.len()
+-        invariant
+-            i <= cells@.len(),
+-            out@.len() == i,
+-            forall|k: int| 0 <= k < i ==> #[trigger] out@[k] == cells@[k].0,
+-        decreases cells@.len() - i,
+-    {
+-        out.push(cells[i].0);
+-        i += 1;
+-    }
++    push_keys(cells, cells.len(), &mut out);
+     assert(ints(out@) =~= keys_of(in_row(cells@)));
+     out
+ }
+ 
++fn push_keys(cells: &Vec<(i32, Cow<'_, Cell>)>, n: usize, out: &mut Vec<i32>)
++    requires
++        n <= cells@.len(),
++        old(out)@.len() == 0,
++    ensures
++        final(out)@.len() == n,
++        forall|k: int| 0 <= k < n ==> #[trigger] final(out)@[k] == cells@[k].0,
++    decreases n,
++{
++    if n > 0 {
++        push_keys(cells, n - 1, out);
++        out.push(cells[n - 1].0);
++    }
++}
++
+ /// Sorted by column, and of two cells in the same column the later one.
+ fn later_wins(cells: Vec<(i32, Cell)>) -> (r: Vec<(i32, Cell)>)
+     ensures
