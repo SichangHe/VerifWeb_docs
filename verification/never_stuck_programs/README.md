@@ -13,7 +13,7 @@ Programs that we write will be in this folder. Programs of others will be branch
 
 | program | why | state |
 |---|---|---|
-| 1 message from 1 task to another | smallest program that waits | proof accepted by Verus: [branch of our fork of Lion](https://github.com/SichangHe/stonysystems--lion/tree/programs_take_part_in_liveness_proof/lion-user-program), before it was made shorter; the shorter version is not published yet |
+| 1 message from 1 task to another | smallest program that waits | proof accepted by Verus: [branch of our fork of Lion](https://github.com/SichangHe/stonysystems--lion/tree/programs_take_part_in_liveness_proof/lion-user-program), and [the shorter version](https://github.com/SichangHe/stonysystems--lion/tree/shrink_user_program/lion-user-program) |
 | waiting connection pool: more tasks than connections, each borrows 1 | tasks wait for each other | being designed |
 | [`pingora-memory-cache`](https://github.com/cloudflare/pingora/tree/main/pingora-memory-cache) | known hang if the task that fetches is cancelled and no lock timeouts are set: [pingora#931](https://github.com/cloudflare/pingora/issues/931) | planned; no fork yet |
 
